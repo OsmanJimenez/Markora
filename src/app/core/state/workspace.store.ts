@@ -1,0 +1,550 @@
+import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import {
+  DEFAULT_WORKSPACE_SETTINGS,
+  MarkdownDiagnosticItem,
+  MarkdownDocument,
+  SaveStatus,
+  SortOrder,
+  ViewMode,
+  WorkspaceSettings,
+} from '../models/markdown-document.model';
+import { DOCUMENT_TEMPLATES, DocumentTemplate } from '../models/document-template.model';
+import { toggleTaskAtLine } from '../markdown/checklist-transformer';
+import { analyzeMarkdownDiagnostics } from '../markdown/diagnostics.engine';
+import { MarkdownRenderService, RenderedMarkdownResult } from '../markdown/markdown-render.service';
+import {
+  IndexedDbDocumentRepository,
+  StorageQuotaError,
+} from '../persistence/document.repository';
+import { DocumentRetentionService } from '../retention/document-retention.service';
+import { isExpiringSoon } from '../retention/retention-policy';
+
+const SETTINGS_STORAGE_KEY = 'markora:settings';
+const ACTIVE_DOC_STORAGE_KEY = 'markora:activeDocId';
+const AUTOSAVE_DEBOUNCE_MS = 400;
+const BROADCAST_CHANNEL_NAME = 'markora-workspace-sync';
+
+interface TabSyncMessage {
+  senderId: string;
+  type: 'updated' | 'created' | 'deleted' | 'purged';
+  documentId?: string;
+  updatedAt?: number;
+}
+
+@Injectable({ providedIn: 'root' })
+export class WorkspaceStore {
+  private readonly repository = inject(IndexedDbDocumentRepository);
+  private readonly retention = inject(DocumentRetentionService);
+  private readonly renderer = inject(MarkdownRenderService);
+  private readonly destroyRef = inject(DestroyRef);
+
+  private readonly tabId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+  private channel: BroadcastChannel | null = null;
+  private autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingPatch: { id: string; title?: string; content?: string } | null = null;
+
+  // --- Reactive state signals ---
+  readonly documents = signal<MarkdownDocument[]>([]);
+  readonly activeDocumentId = signal<string | null>(null);
+  readonly loading = signal<boolean>(true);
+  readonly saveStatus = signal<SaveStatus>('saved');
+  readonly storageError = signal<string | null>(null);
+  readonly viewMode = signal<ViewMode>('split');
+  readonly sidebarOpen = signal<boolean>(true);
+  readonly compareMode = signal<boolean>(false);
+  readonly sortOrder = signal<SortOrder>('updatedDesc');
+  readonly sidebarQuery = signal<string>('');
+  readonly settings = signal<WorkspaceSettings>(this.loadSettings());
+  readonly tabConflict = signal<{ documentId: string; message: string } | null>(null);
+
+  // --- Derived computed signals ---
+  readonly activeDocument = computed<MarkdownDocument | null>(() => {
+    const id = this.activeDocumentId();
+    if (!id) {
+      return null;
+    }
+    return this.documents().find((doc) => doc.id === id) ?? null;
+  });
+
+  readonly hasOriginalCopy = computed<boolean>(() => {
+    const doc = this.activeDocument();
+    return doc !== null && doc.originalContent !== undefined;
+  });
+
+  readonly hasChangesFromOriginal = computed<boolean>(() => {
+    const doc = this.activeDocument();
+    return doc !== null && doc.originalContent !== undefined && doc.content !== doc.originalContent;
+  });
+
+  readonly filteredDocuments = computed<MarkdownDocument[]>(() => {
+    const query = this.sidebarQuery().trim().toLowerCase();
+    const order = this.sortOrder();
+    let list = [...this.documents()];
+
+    if (query) {
+      list = list.filter(
+        (doc) =>
+          doc.title.toLowerCase().includes(query) || doc.content.toLowerCase().includes(query),
+      );
+    }
+
+    switch (order) {
+      case 'updatedDesc':
+        list.sort((a, b) => b.updatedAt - a.updatedAt);
+        break;
+      case 'updatedAsc':
+        list.sort((a, b) => a.updatedAt - b.updatedAt);
+        break;
+      case 'titleAsc':
+        list.sort((a, b) => a.title.localeCompare(b.title));
+        break;
+      case 'expiresAsc':
+        list.sort((a, b) => a.expiresAt - b.expiresAt);
+        break;
+    }
+
+    return list;
+  });
+
+  readonly expiringSoonDocuments = computed<MarkdownDocument[]>(() => {
+    const now = Date.now();
+    return this.documents().filter((doc) => isExpiringSoon(doc, now));
+  });
+
+  readonly rendered = computed<RenderedMarkdownResult>(() => {
+    const doc = this.activeDocument();
+    if (!doc) {
+      return { html: '', headings: [], blocks: [], taskStats: { completed: 0, total: 0 }, hasMermaid: false };
+    }
+    return this.renderer.render(doc.content);
+  });
+
+  readonly diagnostics = computed<MarkdownDiagnosticItem[]>(() => {
+    const doc = this.activeDocument();
+    if (!doc) {
+      return [];
+    }
+    return analyzeMarkdownDiagnostics(doc.content, {
+      enableStyleRules: this.settings().enableLintStyleRules,
+    });
+  });
+
+  constructor() {
+    this.setupBroadcastChannel();
+    this.setupBeforeUnloadGuard();
+  }
+
+  async initialize(): Promise<void> {
+    this.loading.set(true);
+    this.storageError.set(null);
+
+    try {
+      // Purge expired documents BEFORE loading the notebook
+      await this.retention.purgeExpired();
+      const activeDocs = await this.repository.listActive();
+      this.documents.set(activeDocs);
+
+      const savedId = this.readLastActiveId();
+      if (savedId && activeDocs.some((doc) => doc.id === savedId)) {
+        this.activeDocumentId.set(savedId);
+      } else if (activeDocs.length > 0) {
+        this.activeDocumentId.set(activeDocs[0].id);
+      } else {
+        this.activeDocumentId.set(null);
+      }
+
+      this.retention.startLifecycleWatch((purgedIds) => {
+        this.handlePurgedDocuments(purgedIds);
+      });
+    } catch (err) {
+      this.storageError.set(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo inicializar el almacenamiento local IndexedDB.',
+      );
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
+  async createFromTemplate(templateId: string = 'empty'): Promise<MarkdownDocument> {
+    await this.flushPendingSave();
+    const template: DocumentTemplate =
+      DOCUMENT_TEMPLATES.find((t) => t.id === templateId) ?? DOCUMENT_TEMPLATES[0];
+
+    const created = await this.repository.create({
+      title: template.defaultTitle,
+      content: template.content,
+    });
+
+    this.documents.update((docs) => [created, ...docs]);
+    this.selectDocumentImmediate(created.id);
+    this.compareMode.set(false);
+    this.saveStatus.set('saved');
+    this.broadcast({ type: 'created', documentId: created.id, updatedAt: created.updatedAt });
+    return created;
+  }
+
+  async createImportedDocument(title: string, content: string): Promise<MarkdownDocument> {
+    await this.flushPendingSave();
+
+    const created = await this.repository.create({
+      title,
+      content,
+      originalContent: content, // Preserve original copy for @codemirror/merge diff
+    });
+
+    this.documents.update((docs) => [created, ...docs]);
+    this.selectDocumentImmediate(created.id);
+    this.compareMode.set(false);
+    this.saveStatus.set('saved');
+    this.broadcast({ type: 'created', documentId: created.id, updatedAt: created.updatedAt });
+    return created;
+  }
+
+  async selectDocument(id: string): Promise<void> {
+    if (this.activeDocumentId() === id) {
+      return;
+    }
+    await this.flushPendingSave();
+    this.selectDocumentImmediate(id);
+    this.compareMode.set(false);
+    this.tabConflict.set(null);
+  }
+
+  updateActiveContent(content: string): void {
+    const doc = this.activeDocument();
+    if (!doc || doc.content === content) {
+      return;
+    }
+
+    const updatedAt = Date.now();
+    this.documents.update((docs) =>
+      docs.map((item) => (item.id === doc.id ? { ...item, content, updatedAt } : item)),
+    );
+
+    this.scheduleAutosave(doc.id, { content });
+  }
+
+  toggleChecklistAtLine(lineNumber1Based: number, nextChecked?: boolean): void {
+    const doc = this.activeDocument();
+    if (!doc) {
+      return;
+    }
+    const nextContent = toggleTaskAtLine(doc.content, lineNumber1Based, nextChecked);
+    if (nextContent !== doc.content) {
+      this.updateActiveContent(nextContent);
+    }
+  }
+
+  async renameDocument(id: string, nextTitle: string): Promise<void> {
+    const trimmed = nextTitle.trim() || 'Sin título';
+    const existing = this.documents().find((d) => d.id === id);
+    if (!existing || existing.title === trimmed) {
+      return;
+    }
+
+    if (this.pendingPatch?.id === id) {
+      await this.flushPendingSave();
+    }
+
+    this.saveStatus.set('saving');
+    try {
+      const updated = await this.repository.update(id, { title: trimmed });
+      this.documents.update((docs) => docs.map((d) => (d.id === id ? updated : d)));
+      this.saveStatus.set('saved');
+      this.storageError.set(null);
+      this.broadcast({ type: 'updated', documentId: id, updatedAt: updated.updatedAt });
+    } catch (err) {
+      this.handlePersistenceError(err);
+    }
+  }
+
+  async deleteDocument(id: string): Promise<void> {
+    if (this.pendingPatch?.id === id) {
+      this.cancelAutosave();
+    } else {
+      await this.flushPendingSave();
+    }
+
+    await this.repository.delete(id);
+    const remaining = this.documents().filter((d) => d.id !== id);
+    this.documents.set(remaining);
+
+    if (this.activeDocumentId() === id) {
+      const nextId = remaining[0]?.id ?? null;
+      this.selectDocumentImmediate(nextId);
+      this.compareMode.set(false);
+    }
+
+    this.broadcast({ type: 'deleted', documentId: id });
+  }
+
+  async restoreOriginalContent(): Promise<void> {
+    const doc = this.activeDocument();
+    if (!doc || doc.originalContent === undefined) {
+      return;
+    }
+
+    this.cancelAutosave();
+    this.saveStatus.set('saving');
+    try {
+      const updated = await this.repository.update(doc.id, { content: doc.originalContent });
+      this.documents.update((docs) => docs.map((d) => (d.id === doc.id ? updated : d)));
+      this.saveStatus.set('saved');
+      this.storageError.set(null);
+      this.broadcast({ type: 'updated', documentId: doc.id, updatedAt: updated.updatedAt });
+    } catch (err) {
+      this.handlePersistenceError(err);
+    }
+  }
+
+  async flushPendingSave(): Promise<void> {
+    if (!this.pendingPatch) {
+      return;
+    }
+    if (this.autosaveTimer !== null) {
+      clearTimeout(this.autosaveTimer);
+      this.autosaveTimer = null;
+    }
+
+    const patch = this.pendingPatch;
+    this.pendingPatch = null;
+    this.saveStatus.set('saving');
+
+    try {
+      const updated = await this.repository.update(patch.id, {
+        ...(patch.title !== undefined ? { title: patch.title } : {}),
+        ...(patch.content !== undefined ? { content: patch.content } : {}),
+      });
+      this.documents.update((docs) => docs.map((d) => (d.id === updated.id ? updated : d)));
+      this.saveStatus.set('saved');
+      this.storageError.set(null);
+      this.broadcast({ type: 'updated', documentId: updated.id, updatedAt: updated.updatedAt });
+    } catch (err) {
+      this.handlePersistenceError(err);
+    }
+  }
+
+  async reloadFromStorage(): Promise<void> {
+    this.cancelAutosave();
+    await this.retention.purgeExpired();
+    const docs = await this.repository.listActive();
+    this.documents.set(docs);
+    const activeId = this.activeDocumentId();
+    if (activeId && !docs.some((d) => d.id === activeId)) {
+      this.selectDocumentImmediate(docs[0]?.id ?? null);
+    }
+    this.tabConflict.set(null);
+    this.saveStatus.set('saved');
+  }
+
+  async runManualRetentionPurge(): Promise<number> {
+    const purgedIds = await this.retention.purgeExpired();
+    if (purgedIds.length > 0) {
+      this.handlePurgedDocuments(purgedIds);
+    }
+    return purgedIds.length;
+  }
+
+  setViewMode(mode: ViewMode): void {
+    this.viewMode.set(mode);
+    if (this.compareMode()) {
+      this.compareMode.set(false);
+    }
+  }
+
+  toggleSidebar(): void {
+    this.sidebarOpen.update((open) => !open);
+  }
+
+  setCompareMode(enabled: boolean): void {
+    if (enabled && !this.activeDocument()) {
+      return;
+    }
+    this.compareMode.set(enabled);
+  }
+
+  resetLayout(): void {
+    this.updateSettings({
+      ...DEFAULT_WORKSPACE_SETTINGS,
+      focusMode: false,
+    });
+    this.sidebarOpen.set(true);
+    this.viewMode.set('split');
+    this.compareMode.set(false);
+  }
+
+  updateSettings(partial: Partial<WorkspaceSettings>): void {
+    const next = { ...this.settings(), ...partial };
+    this.settings.set(next);
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage failures
+    }
+  }
+
+  dismissTabConflict(): void {
+    this.tabConflict.set(null);
+  }
+
+  private scheduleAutosave(id: string, patch: { title?: string; content?: string }): void {
+    this.pendingPatch = {
+      id,
+      ...(this.pendingPatch?.id === id ? this.pendingPatch : {}),
+      ...patch,
+    };
+    this.saveStatus.set('unsaved');
+
+    if (this.autosaveTimer !== null) {
+      clearTimeout(this.autosaveTimer);
+    }
+
+    this.autosaveTimer = setTimeout(() => {
+      void this.flushPendingSave();
+    }, AUTOSAVE_DEBOUNCE_MS);
+  }
+
+  private cancelAutosave(): void {
+    if (this.autosaveTimer !== null) {
+      clearTimeout(this.autosaveTimer);
+      this.autosaveTimer = null;
+    }
+    this.pendingPatch = null;
+  }
+
+  private selectDocumentImmediate(id: string | null): void {
+    this.activeDocumentId.set(id);
+    try {
+      if (id) {
+        localStorage.setItem(ACTIVE_DOC_STORAGE_KEY, id);
+      } else {
+        localStorage.removeItem(ACTIVE_DOC_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage failures
+    }
+  }
+
+  private handlePurgedDocuments(purgedIds: string[]): void {
+    const purgedSet = new Set(purgedIds);
+    const remaining = this.documents().filter((d) => !purgedSet.has(d.id));
+    this.documents.set(remaining);
+    if (this.activeDocumentId() && purgedSet.has(this.activeDocumentId()!)) {
+      this.cancelAutosave();
+      this.selectDocumentImmediate(remaining[0]?.id ?? null);
+      this.compareMode.set(false);
+    }
+    this.broadcast({ type: 'purged' });
+  }
+
+  private handlePersistenceError(err: unknown): void {
+    this.saveStatus.set('error');
+    if (err instanceof StorageQuotaError) {
+      this.storageError.set(err.message);
+    } else if (err instanceof Error) {
+      this.storageError.set(err.message);
+    } else {
+      this.storageError.set('Error al guardar en IndexedDB.');
+    }
+  }
+
+  private setupBroadcastChannel(): void {
+    if (typeof BroadcastChannel === 'undefined') {
+      return;
+    }
+    try {
+      this.channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+      this.channel.onmessage = (event: MessageEvent<TabSyncMessage>) => {
+        const msg = event.data;
+        if (!msg || msg.senderId === this.tabId) {
+          return;
+        }
+        const activeId = this.activeDocumentId();
+        if (msg.type === 'updated' && msg.documentId && msg.documentId === activeId) {
+          this.tabConflict.set({
+            documentId: msg.documentId,
+            message:
+              'Este documento fue modificado en otra pestaña. Recarga para ver la versión más reciente.',
+          });
+          return;
+        }
+        if (msg.type === 'deleted' && msg.documentId && msg.documentId === activeId) {
+          this.tabConflict.set({
+            documentId: msg.documentId,
+            message: 'Este documento fue eliminado en otra pestaña.',
+          });
+          return;
+        }
+        // Silently refresh list for non-active documents
+        void this.refreshDocumentListQuietly();
+      };
+
+      this.destroyRef.onDestroy(() => {
+        this.channel?.close();
+        this.channel = null;
+      });
+    } catch {
+      // BroadcastChannel unavailable
+    }
+  }
+
+  private async refreshDocumentListQuietly(): Promise<void> {
+    if (this.pendingPatch) {
+      return;
+    }
+    const docs = await this.repository.listActive();
+    this.documents.set(docs);
+  }
+
+  private broadcast(payload: Omit<TabSyncMessage, 'senderId'>): void {
+    try {
+      this.channel?.postMessage({ ...payload, senderId: this.tabId } satisfies TabSyncMessage);
+    } catch {
+      // Ignore BroadcastChannel errors
+    }
+  }
+
+  private setupBeforeUnloadGuard(): void {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const handler = (event: BeforeUnloadEvent) => {
+      if (this.pendingPatch) {
+        void this.flushPendingSave();
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handler);
+    this.destroyRef.onDestroy(() => {
+      window.removeEventListener('beforeunload', handler);
+      this.cancelAutosave();
+    });
+  }
+
+  private loadSettings(): WorkspaceSettings {
+    try {
+      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (raw) {
+        return { ...DEFAULT_WORKSPACE_SETTINGS, ...JSON.parse(raw) };
+      }
+    } catch {
+      // Ignore invalid JSON
+    }
+    return { ...DEFAULT_WORKSPACE_SETTINGS };
+  }
+
+  private readLastActiveId(): string | null {
+    try {
+      return localStorage.getItem(ACTIVE_DOC_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  }
+}

@@ -1,0 +1,609 @@
+<div class="mk-app-shell" [class.mk-app-shell--focus]="focusMode()">
+  <!-- Hidden multi-file input -->
+  <input
+    #fileInput
+    type="file"
+    class="mk-hidden-input"
+    accept=".md,.markdown,.txt,text/markdown,text/plain"
+    multiple
+    aria-label="Seleccionar archivos Markdown para importar"
+    (change)="onFileSelected($event)"
+  />
+
+  <!-- Focus mode floating exit control -->
+  @if (focusMode()) {
+    <button
+      type="button"
+      class="mk-focus-exit"
+      aria-label="Salir del modo concentración"
+      (click)="toggleFocusMode(false)"
+    >
+      Salir de concentración (Esc)
+    </button>
+  }
+
+  <!-- Topbar (hidden in focus mode) -->
+  @if (!focusMode()) {
+    <header class="mk-topbar" role="banner">
+      <div class="mk-topbar__left">
+        <button
+          atrIconButton
+          size="small"
+          type="button"
+          aria-label="Mostrar u ocultar libreta lateral"
+          title="Libreta lateral (Ctrl+\)"
+          (click)="store.toggleSidebar()"
+        >
+          <atr-icon name="mk-sidebar" />
+        </button>
+
+        <div class="mk-brand" aria-label="Markora">
+          <span class="mk-brand__mark" aria-hidden="true">M</span>
+          <span class="mk-brand__name">Markora</span>
+        </div>
+
+        @if (store.activeDocument(); as activeDoc) {
+          <span class="mk-topbar__sep" aria-hidden="true">/</span>
+          <span class="mk-topbar__doc-title" [title]="activeDoc.title">{{ activeDoc.title }}</span>
+        }
+      </div>
+
+      <div class="mk-topbar__center">
+        @if (store.activeDocument()) {
+          @if (!isMobile()) {
+            <atr-content-switcher
+              size="s"
+              [activeItemIndex]="viewModeIndex()"
+              (activeItemIndexChange)="onViewModeIndexChange($event)"
+            >
+              <button type="button">Editor</button>
+              <button type="button">Dividido</button>
+              <button type="button">Lectura</button>
+            </atr-content-switcher>
+          } @else {
+            <div class="mk-mobile-switcher" role="group" aria-label="Modo de visualización">
+              <button
+                type="button"
+                class="mk-mobile-tab"
+                [class.is-active]="effectiveViewMode() === 'editor'"
+                (click)="onMobileViewToggle('editor')"
+              >
+                Editor
+              </button>
+              <button
+                type="button"
+                class="mk-mobile-tab"
+                [class.is-active]="effectiveViewMode() === 'preview'"
+                (click)="onMobileViewToggle('preview')"
+              >
+                Lectura
+              </button>
+            </div>
+          }
+        }
+      </div>
+
+      <div class="mk-topbar__right">
+        <button
+          atrIconButton
+          size="small"
+          type="button"
+          aria-label="Nuevo documento"
+          title="Nuevo documento"
+          (click)="onCreateFromTemplate('technical-doc')"
+        >
+          <atr-icon name="mk-plus" />
+        </button>
+
+        <button
+          atrIconButton
+          size="small"
+          type="button"
+          aria-label="Importar archivo Markdown"
+          title="Importar .md, .markdown o .txt"
+          (click)="triggerFileImport()"
+        >
+          <atr-icon name="mk-upload" />
+        </button>
+
+        <button
+          atrIconButton
+          size="small"
+          type="button"
+          class="mk-hide-xs"
+          aria-label="Buscar en la libreta"
+          title="Buscar (Ctrl+K)"
+          (click)="searchOpen.set(true)"
+        >
+          <atr-icon name="mk-search" />
+        </button>
+
+        <button
+          atrIconButton
+          size="small"
+          type="button"
+          class="mk-hide-xs"
+          aria-label="Paleta de comandos"
+          title="Paleta de comandos (Ctrl+Shift+P / F1)"
+          (click)="paletteOpen.set(true)"
+        >
+          <atr-icon name="mk-command" />
+        </button>
+
+        @if (store.activeDocument()) {
+          <button
+            atrIconButton
+            size="small"
+            type="button"
+            class="mk-hide-sm"
+            aria-label="Formatear documento"
+            title="Formatear documento (Prettier)"
+            (click)="onFormatDocument()"
+          >
+            <atr-icon name="mk-format" />
+          </button>
+
+          <button
+            atrIconButton
+            size="small"
+            type="button"
+            class="mk-hide-sm"
+            aria-label="Comparar documentos"
+            title="Comparar documentos"
+            (click)="store.setCompareMode(!store.compareMode())"
+          >
+            <atr-icon name="mk-diff" />
+          </button>
+
+          <button
+            atrIconButton
+            size="small"
+            type="button"
+            class="mk-hide-sm"
+            aria-label="Mostrar u ocultar navegador estructural"
+            title="Navegador estructural"
+            (click)="store.updateSettings({ showToc: !store.settings().showToc })"
+          >
+            <atr-icon name="mk-toc" />
+          </button>
+
+          <button
+            atrIconButton
+            size="small"
+            type="button"
+            class="mk-hide-sm"
+            aria-label="Activar modo concentración"
+            title="Modo concentración"
+            (click)="toggleFocusMode(true)"
+          >
+            <atr-icon name="mk-focus" />
+          </button>
+
+          <button
+            atrIconButton
+            size="small"
+            type="button"
+            aria-label="Descargar Markdown"
+            title="Descargar .md"
+            (click)="onDownloadActive()"
+          >
+            <atr-icon name="mk-download" />
+          </button>
+
+          <div class="mk-copy-menu-wrap">
+            <button
+              atrIconButton
+              size="small"
+              type="button"
+              aria-label="Opciones de copia e impresión"
+              title="Copiar o imprimir"
+              [attr.aria-expanded]="copyMenuOpen()"
+              (click)="copyMenuOpen.set(!copyMenuOpen())"
+            >
+              <atr-icon name="mk-copy" />
+            </button>
+
+            @if (copyMenuOpen()) {
+              <div class="mk-dropdown-menu" role="menu">
+                <button type="button" role="menuitem" class="mk-dropdown-item" (click)="onCopyMarkdown()">
+                  Copiar Markdown
+                </button>
+                <button type="button" role="menuitem" class="mk-dropdown-item" (click)="onCopyRenderedHtml()">
+                  Copiar HTML renderizado
+                </button>
+                <button type="button" role="menuitem" class="mk-dropdown-item" (click)="onPrintDocument()">
+                  Imprimir / Guardar PDF
+                </button>
+              </div>
+            }
+          </div>
+        }
+
+        <button
+          atrIconButton
+          size="small"
+          type="button"
+          aria-label="Cambiar tema"
+          [title]="'Tema actual: ' + theme.mode()"
+          (click)="onCycleTheme()"
+        >
+          <atr-icon [name]="themeIconName()" />
+        </button>
+
+        <button
+          atrIconButton
+          size="small"
+          type="button"
+          aria-label="Preferencias"
+          title="Preferencias"
+          (click)="settingsOpen.set(true)"
+        >
+          <atr-icon name="mk-settings" />
+        </button>
+      </div>
+    </header>
+  }
+
+  <!-- Contextual banners -->
+  @if (pwa.updateAvailable()) {
+    <div class="mk-banner mk-banner--info" role="status">
+      <span>Hay una nueva versión de Markora disponible. Tus documentos locales se conservarán.</span>
+      <div class="mk-banner__actions">
+        <button atrButton appearance="filled" size="small" type="button" (click)="pwa.applyUpdate()">
+          Actualizar ahora
+        </button>
+        <button atrButton appearance="text" size="small" type="button" (click)="pwa.dismissUpdate()">
+          Después
+        </button>
+      </div>
+    </div>
+  }
+
+  @if (pwa.updateError(); as pwaErr) {
+    <div class="mk-banner mk-banner--warn" role="alert">
+      <span>{{ pwaErr }}</span>
+    </div>
+  }
+
+  @if (store.tabConflict(); as conflict) {
+    <div class="mk-banner mk-banner--warn" role="alert">
+      <span>{{ conflict.message }}</span>
+      <div class="mk-banner__actions">
+        <button atrButton appearance="filled" size="small" type="button" (click)="store.reloadFromStorage()">
+          Recargar desde IndexedDB
+        </button>
+        <button atrButton appearance="text" size="small" type="button" (click)="store.dismissTabConflict()">
+          Ignorar
+        </button>
+      </div>
+    </div>
+  }
+
+  @if (store.storageError(); as err) {
+    <div class="mk-banner mk-banner--danger" role="alert">
+      <span>{{ err }}</span>
+    </div>
+  }
+
+  @if (smartPasteOffer(); as offer) {
+    <div class="mk-banner mk-banner--info" role="status">
+      <span>
+        {{ offer.isTsv ? 'Se detectaron datos tabulares (TSV) pegados.' : 'Se detectó contenido enriquecido (HTML) pegado.' }}
+      </span>
+      <div class="mk-banner__actions">
+        <button atrButton appearance="filled" size="small" type="button" (click)="applySmartPasteConversion()">
+          {{ offer.isTsv ? 'Convertir a tabla Markdown' : 'Convertir a Markdown limpio' }}
+        </button>
+        <button atrButton appearance="text" size="small" type="button" (click)="smartPasteOffer.set(null)">
+          Mantener texto plano
+        </button>
+      </div>
+    </div>
+  }
+
+  @if (activeDocExpiringSoon() && !focusMode()) {
+    <div class="mk-banner mk-banner--warn" role="status">
+      <span>
+        Este documento expira en <strong>{{ activeDocDaysLeft() }} día(s)</strong> según la política local de 30 días.
+      </span>
+      <div class="mk-banner__actions">
+        <button atrButton appearance="outlined" size="small" type="button" (click)="onDownloadActive()">
+          Descargar copia .md
+        </button>
+      </div>
+    </div>
+  }
+
+  <!-- Main Workspace Body -->
+  <div class="mk-workspace-body">
+    @if (store.sidebarOpen() && !focusMode()) {
+      @if (isMobile()) {
+        <div class="mk-sidebar-backdrop" (click)="store.sidebarOpen.set(false)"></div>
+      }
+      <div class="mk-sidebar-slot" [class.mk-sidebar-slot--overlay]="isMobile()">
+        <mk-notebook-sidebar
+          [documents]="store.filteredDocuments()"
+          [activeDocumentId]="store.activeDocumentId()"
+          [query]="store.sidebarQuery()"
+          [sortOrder]="store.sortOrder()"
+          (createFromTemplate)="onCreateFromTemplate($event)"
+          (documentSelect)="onSelectDocument($event)"
+          (renameSubmitted)="onRenameSubmitted($event)"
+          (deleteRequested)="onDeleteRequested($event)"
+          (downloadRequested)="onDownloadDocument($event)"
+          (queryChange)="store.sidebarQuery.set($event)"
+          (sortOrderChange)="store.sortOrder.set($event)"
+        />
+      </div>
+    }
+
+    <main class="mk-main-stage" id="main-content">
+      @if (store.loading()) {
+        <div class="mk-empty-stage">
+          <p class="mk-empty-sub">Cargando espacio de trabajo local…</p>
+        </div>
+      } @else if (store.activeDocument(); as doc) {
+        @if (store.compareMode()) {
+          <mk-diff-viewer
+            [originalContent]="doc.originalContent"
+            [currentContent]="doc.content"
+            [activeDocumentId]="doc.id"
+            [allDocuments]="store.documents()"
+            [dark]="theme.resolvedTheme() === 'dark'"
+            (contentChange)="onContentChange($event)"
+            (restoreRequested)="confirmRestoreOpen.set(true)"
+            (closed)="store.setCompareMode(false)"
+          />
+        } @else {
+          <div class="mk-stage-row">
+            @switch (effectiveViewMode()) {
+              @case ('editor') {
+                <mk-markdown-editor
+                  #editorComp
+                  [documentId]="doc.id"
+                  [content]="doc.content"
+                  [dark]="theme.resolvedTheme() === 'dark'"
+                  [wordWrap]="store.settings().wordWrap"
+                  [showLineNumbers]="store.settings().showLineNumbers"
+                  [fontSize]="store.settings().fontSize"
+                  [enableStyleLint]="store.settings().enableLintStyleRules"
+                  (contentChange)="onContentChange($event)"
+                  (cursorLineChange)="activeCursorLine.set($event)"
+                  (tableEditorRequested)="openNewTableEditor()"
+                  (smartPasteOffered)="onSmartPasteOffered($event)"
+                />
+              }
+
+              @case ('preview') {
+                <mk-markdown-preview
+                  #previewComp
+                  [html]="store.rendered().html"
+                  [readerMode]="true"
+                  [dark]="theme.resolvedTheme() === 'dark'"
+                  [previewFontSize]="store.settings().previewFontSize"
+                  [readingWidth]="store.settings().readingWidth"
+                  [codeBlockWrap]="store.settings().codeBlockWrap"
+                  (taskToggle)="onTaskToggle($event)"
+                  (blockAction)="onPreviewBlockAction($event)"
+                  (codeCopied)="showToast('Código copiado')"
+                />
+              }
+
+              @default {
+                <mk-split-pane [ratio]="splitRatio()" (ratioChange)="onSplitRatioChange($event)">
+                  <mk-markdown-editor
+                    mkSplitLeft
+                    #editorComp
+                    [documentId]="doc.id"
+                    [content]="doc.content"
+                    [dark]="theme.resolvedTheme() === 'dark'"
+                    [wordWrap]="store.settings().wordWrap"
+                    [showLineNumbers]="store.settings().showLineNumbers"
+                    [fontSize]="store.settings().fontSize"
+                    [enableStyleLint]="store.settings().enableLintStyleRules"
+                    (contentChange)="onContentChange($event)"
+                    (topLineChange)="onEditorScrollLine($event)"
+                    (cursorLineChange)="activeCursorLine.set($event)"
+                    (tableEditorRequested)="openNewTableEditor()"
+                    (smartPasteOffered)="onSmartPasteOffered($event)"
+                  />
+
+                  <mk-markdown-preview
+                    mkSplitRight
+                    #previewComp
+                    [html]="store.rendered().html"
+                    [readerMode]="false"
+                    [dark]="theme.resolvedTheme() === 'dark'"
+                    [previewFontSize]="store.settings().previewFontSize"
+                    [readingWidth]="store.settings().readingWidth"
+                    [codeBlockWrap]="store.settings().codeBlockWrap"
+                    (taskToggle)="onTaskToggle($event)"
+                    (topLineChange)="onPreviewScrollLine($event)"
+                    (blockAction)="onPreviewBlockAction($event)"
+                    (codeCopied)="showToast('Código copiado')"
+                  />
+                </mk-split-pane>
+              }
+            }
+
+            @if (showTocPanel()) {
+              <mk-toc-panel
+                [headings]="store.rendered().headings"
+                [activeHeadingId]="activeHeadingId()"
+                [editable]="effectiveViewMode() !== 'preview'"
+                (headingSelected)="onHeadingSelected($event)"
+                (sectionAction)="onOutlineSectionAction($event)"
+              />
+            }
+          </div>
+
+          <mk-diagnostics-panel
+            [open]="diagnosticsOpen()"
+            [diagnostics]="store.diagnostics()"
+            [styleRulesEnabled]="store.settings().enableLintStyleRules"
+            (navigateRequested)="onNavigateDiagnostic($event)"
+            (quickFixRequested)="onQuickFixDiagnostic($event)"
+            (styleRulesChange)="onSettingsChange({ enableLintStyleRules: $event })"
+            (closed)="diagnosticsOpen.set(false)"
+          />
+        }
+      } @else {
+        <!-- General-purpose local-first welcome state -->
+        <section class="mk-empty-stage" aria-label="Bienvenida a Markora">
+          <div class="mk-empty-card">
+            <div class="mk-empty-badge">100% local · sin servidor · retención de 30 días</div>
+            <h1 class="mk-empty-title">Tu espacio de trabajo Markdown</h1>
+            <p class="mk-empty-sub">
+              Escribe, edita y visualiza documentos Markdown con total privacidad. Todo permanece en tu dispositivo.
+            </p>
+            <div class="mk-empty-actions">
+              <button
+                atrButton
+                appearance="filled"
+                type="button"
+                (click)="onCreateFromTemplate('technical-doc')"
+              >
+                <atr-icon name="mk-plus" />
+                Nuevo documento
+              </button>
+              <button atrButton appearance="outlined" type="button" (click)="triggerFileImport()">
+                <atr-icon name="mk-upload" />
+                Importar archivo
+              </button>
+              <button atrButton appearance="outlined" type="button" (click)="onPasteMarkdown()">
+                <atr-icon name="mk-clipboard" />
+                Pegar contenido
+              </button>
+            </div>
+            <p class="mk-empty-drop-hint">
+              También puedes arrastrar y soltar archivos <code>.md</code>, <code>.markdown</code> o
+              <code>.txt</code> en cualquier parte de la ventana, o abrir la paleta con <code>Ctrl+Shift+P</code>.
+            </p>
+          </div>
+        </section>
+      }
+    </main>
+  </div>
+
+  <!-- Compact status bar (hidden in focus mode) -->
+  @if (!focusMode()) {
+    <footer class="mk-statusbar" role="contentinfo">
+      <div class="mk-statusbar__left">
+        @if (store.activeDocument()) {
+          <span
+            class="mk-status-dot"
+            [class.is-saving]="store.saveStatus() === 'saving' || store.saveStatus() === 'unsaved'"
+            [class.is-error]="store.saveStatus() === 'error'"
+            aria-hidden="true"
+          ></span>
+          <span>{{ saveStatusLabel() }}</span>
+          <span class="mk-status-sep">·</span>
+          <button
+            type="button"
+            class="mk-status-btn"
+            [class.has-errors]="diagnosticCounts().errors > 0"
+            (click)="diagnosticsOpen.set(!diagnosticsOpen())"
+            title="Abrir o cerrar panel de diagnósticos Markdown"
+          >
+            Diagnósticos: {{ diagnosticCounts().total }}
+          </button>
+          @if (store.rendered().taskStats.total > 0) {
+            <span class="mk-status-sep">·</span>
+            <span>
+              Checklist: {{ store.rendered().taskStats.completed }}/{{ store.rendered().taskStats.total }}
+            </span>
+          }
+          <span class="mk-status-sep mk-hide-sm">·</span>
+          <span class="mk-hide-sm">{{ lineCount() }} líneas · {{ wordCount() }} palabras</span>
+        } @else {
+          <span>Listo</span>
+        }
+      </div>
+
+      <div class="mk-statusbar__right">
+        @if (pwa.isOffline()) {
+          <span class="mk-offline-pill">Sin conexión (Offline)</span>
+        }
+        <span>Solo local · IndexedDB</span>
+      </div>
+    </footer>
+  }
+
+  <!-- Drag & Drop Overlay -->
+  @if (isDraggingFiles()) {
+    <div class="mk-drop-overlay" aria-live="polite">
+      <div class="mk-drop-card">
+        <atr-icon name="mk-upload" />
+        <p>Suelta tus archivos <code>.md</code>, <code>.markdown</code> o <code>.txt</code> para importarlos localmente</p>
+      </div>
+    </div>
+  }
+
+  <!-- Modals -->
+  <mk-command-palette-modal
+    [open]="paletteOpen()"
+    (closed)="paletteOpen.set(false)"
+  />
+
+  <mk-table-editor-modal
+    [open]="tableEditorOpen()"
+    [initialTable]="editingTable()"
+    (applied)="onTableEditorApplied($event)"
+    (cancelled)="tableEditorOpen.set(false)"
+  />
+
+  <mk-global-search-modal
+    [open]="searchOpen()"
+    [documents]="store.documents()"
+    (matchSelected)="onGlobalSearchSelect($event)"
+    (closed)="searchOpen.set(false)"
+  />
+
+  <mk-settings-modal
+    [open]="settingsOpen()"
+    [settings]="store.settings()"
+    [themeMode]="theme.mode()"
+    (settingsChange)="onSettingsChange($event)"
+    (themeChange)="onThemeChange($event)"
+    (purgeRequested)="onManualPurge()"
+    (resetLayoutRequested)="onResetLayout()"
+    (closed)="settingsOpen.set(false)"
+  />
+
+  <mk-confirm-dialog
+    [open]="pendingDeleteDoc() !== null"
+    title="Eliminar documento"
+    [message]="'¿Eliminar «' + (pendingDeleteDoc()?.title ?? '') + '» de IndexedDB? Esta acción no se puede deshacer.'"
+    confirmLabel="Eliminar"
+    [destructive]="true"
+    (confirmed)="confirmDelete()"
+    (cancelled)="pendingDeleteDoc.set(null)"
+  />
+
+  <mk-confirm-dialog
+    [open]="pendingDeleteSection() !== null"
+    title="Eliminar sección"
+    [message]="'¿Eliminar la sección «' + (pendingDeleteSection()?.text ?? '') + '» y su contenido? Puedes deshacer con Ctrl+Z.'"
+    confirmLabel="Eliminar sección"
+    [destructive]="true"
+    (confirmed)="confirmDeleteSection()"
+    (cancelled)="pendingDeleteSection.set(null)"
+  />
+
+  <mk-confirm-dialog
+    [open]="confirmRestoreOpen()"
+    title="Restaurar copia original"
+    message="¿Reemplazar el contenido actual con la copia original importada? Se perderán las ediciones actuales."
+    confirmLabel="Restaurar original"
+    [destructive]="true"
+    (confirmed)="confirmRestoreOriginal()"
+    (cancelled)="confirmRestoreOpen.set(false)"
+  />
+
+  <!-- Accessible toast notification -->
+  @if (toastMessage(); as msg) {
+    <div class="mk-toast" role="status" aria-live="polite">
+      {{ msg }}
+    </div>
+  }
+</div>

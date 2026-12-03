@@ -1,0 +1,19 @@
+{
+  "name": "Markora — Local Markdown Workspace",
+  "short_name": "Markora",
+  "description": "Tu espacio de trabajo Markdown 100% local. Escribe, edita y visualiza documentos Markdown con total privacidad.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fafaf9",
+  "theme_color": "#1e40af",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
