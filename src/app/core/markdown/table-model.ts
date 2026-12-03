@@ -243,3 +243,36 @@ export function parseTsvToTable(rawText: string): ParsedMarkdownTable | null {
     endLine: lines.length,
   };
 }
+
+/**
+ * Detects if a 1-based cursor line is inside a GFM Markdown table and returns its inclusive line range.
+ */
+export function findTableRangeAtLine(
+  markdown: string,
+  lineNumber1Based: number,
+): { startLine: number; endLine: number } | null {
+  const lines = markdown.split(/\r?\n/);
+  const idx = lineNumber1Based - 1;
+  if (idx < 0 || idx >= lines.length) {
+    return null;
+  }
+  if (!lines[idx].includes('|')) {
+    return null;
+  }
+
+  let start = idx;
+  while (start > 0 && lines[start - 1].includes('|') && lines[start - 1].trim().length > 0) {
+    start -= 1;
+  }
+
+  let end = idx;
+  while (end + 1 < lines.length && lines[end + 1].includes('|') && lines[end + 1].trim().length > 0) {
+    end += 1;
+  }
+
+  if (end - start < 1 || !isSeparatorRow(lines[start + 1])) {
+    return null;
+  }
+
+  return { startLine: start + 1, endLine: end + 1 };
+}

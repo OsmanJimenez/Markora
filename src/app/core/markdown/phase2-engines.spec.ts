@@ -11,6 +11,7 @@ import {
 } from './document-transforms';
 import { MarkdownRenderService } from './markdown-render.service';
 import {
+  findTableRangeAtLine,
   isTsvTabularText,
   parseMarkdownTableAt,
   parseTsvToTable,
@@ -54,6 +55,14 @@ describe('Phase 2: Table Model & TSV Converter', () => {
       ['API', '12ms'],
       ['Worker', '4ms'],
     ]);
+  });
+
+  it('detects table line range when cursor is inside a table in Editor mode', () => {
+    const md = '# Título\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nTexto final';
+    expect(findTableRangeAtLine(md, 1)).toBeNull();
+    expect(findTableRangeAtLine(md, 3)).toEqual({ startLine: 3, endLine: 5 });
+    expect(findTableRangeAtLine(md, 5)).toEqual({ startLine: 3, endLine: 5 });
+    expect(findTableRangeAtLine(md, 7)).toBeNull();
   });
 });
 

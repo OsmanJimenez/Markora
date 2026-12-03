@@ -1,11 +1,13 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   computed,
   effect,
   input,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
 import { AtralumeButton } from '@osmanjimenez/atralume/button';
 import { AtralumeIcon } from '@osmanjimenez/atralume/icon';
@@ -39,9 +41,11 @@ import {
         >
           <header class="mk-te-head">
             <div>
-              <h2 id="mk-te-title">Editor visual de tabla Markdown</h2>
+              <h2 id="mk-te-title">
+                {{ initialTable() ? 'Editar tabla Markdown' : 'Nueva tabla Markdown' }}
+              </h2>
               <p class="mk-te-sub">
-                {{ headers().length }} columnas · {{ rows().length }} filas · GFM estándar
+                {{ headers().length }} columnas · {{ rows().length }} filas · Usa Enter para bajar o crear fila nueva
               </p>
             </div>
             <button atrIconButton size="small" type="button" aria-label="Cerrar editor de tabla" (click)="cancelled.emit()">
@@ -50,14 +54,61 @@ import {
           </header>
 
           <div class="mk-te-toolbar">
-            <button atrButton appearance="outlined" size="small" type="button" (click)="addRow()">
-              + Fila
-            </button>
-            <button atrButton appearance="outlined" size="small" type="button" (click)="addColumn()">
-              + Columna
-            </button>
+            <div class="mk-te-stepper" role="group" aria-label="Cantidad de filas">
+              <span class="mk-te-stepper__label">Filas</span>
+              <button
+                type="button"
+                class="mk-mini-btn"
+                [disabled]="rows().length <= 1"
+                aria-label="Quitar última fila"
+                (click)="setRowCount(rows().length - 1)"
+              >
+                −
+              </button>
+              <span class="mk-te-stepper__val">{{ rows().length }}</span>
+              <button
+                type="button"
+                class="mk-mini-btn"
+                aria-label="Agregar fila"
+                (click)="addRow()"
+              >
+                +
+              </button>
+            </div>
+
+            <div class="mk-te-stepper" role="group" aria-label="Cantidad de columnas">
+              <span class="mk-te-stepper__label">Columnas</span>
+              <button
+                type="button"
+                class="mk-mini-btn"
+                [disabled]="headers().length <= 1"
+                aria-label="Quitar última columna"
+                (click)="setColumnCount(headers().length - 1)"
+              >
+                −
+              </button>
+              <span class="mk-te-stepper__val">{{ headers().length }}</span>
+              <button
+                type="button"
+                class="mk-mini-btn"
+                aria-label="Agregar columna"
+                (click)="addColumn()"
+              >
+                +
+              </button>
+            </div>
+
+            @if (!initialTable()) {
+              <div class="mk-te-presets" role="group" aria-label="Tamaños rápidos">
+                <button type="button" class="mk-mini-btn" (click)="applySizePreset(2, 2)">2×2</button>
+                <button type="button" class="mk-mini-btn" (click)="applySizePreset(3, 3)">3×3</button>
+                <button type="button" class="mk-mini-btn" (click)="applySizePreset(4, 4)">4×4</button>
+                <button type="button" class="mk-mini-btn" (click)="applySizePreset(5, 3)">5×3</button>
+              </div>
+            }
+
             <button atrButton appearance="outlined" size="small" type="button" (click)="pasteTsvFromClipboard()">
-              Importar TSV (portapapeles)
+              Importar TSV
             </button>
             <button
               atrButton
@@ -66,11 +117,11 @@ import {
               type="button"
               (click)="showPreview.set(!showPreview())"
             >
-              {{ showPreview() ? 'Ocultar Markdown' : 'Ver Markdown generado' }}
+              {{ showPreview() ? 'Ocultar Markdown' : 'Ver Markdown' }}
             </button>
           </div>
 
-          <div class="mk-te-grid-wrap" (paste)="onGridPaste($event)">
+          <div #gridWrap class="mk-te-grid-wrap" (paste)="onGridPaste($event)">
             <table class="mk-te-table" aria-label="Celdas de tabla Markdown">
               <thead>
                 <tr>
@@ -120,12 +171,25 @@ import {
                       <input
                         type="text"
                         class="mk-te-input mk-te-input--head"
+                        [attr.data-cell]="'-1:' + colIdx"
                         [attr.aria-label]="'Encabezado columna ' + (colIdx + 1)"
                         [value]="header"
                         (input)="updateHeader(colIdx, $any($event.target).value)"
+                        (keydown)="onCellKeyDown($event, -1, colIdx)"
                       />
                     </th>
                   }
+                  <th class="mk-te-add-col-head">
+                    <button
+                      type="button"
+                      class="mk-add-col-btn"
+                      title="Agregar columna al final"
+                      aria-label="Agregar columna al final"
+                      (click)="addColumnAndFocus()"
+                    >
+                      + Col
+                    </button>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -167,17 +231,28 @@ import {
                         <input
                           type="text"
                           class="mk-te-input"
+                          [attr.data-cell]="rowIdx + ':' + colIdx"
                           [style.text-align]="alignments()[colIdx] === 'none' ? 'left' : alignments()[colIdx]"
                           [attr.aria-label]="'Fila ' + (rowIdx + 1) + ', columna ' + (colIdx + 1)"
                           [value]="cell"
                           (input)="updateCell(rowIdx, colIdx, $any($event.target).value)"
+                          (keydown)="onCellKeyDown($event, rowIdx, colIdx)"
                         />
                       </td>
                     }
+                    <td class="mk-te-add-col-cell"></td>
                   </tr>
                 }
               </tbody>
             </table>
+
+            <button
+              type="button"
+              class="mk-add-row-bar"
+              (click)="addRowAndFocus()"
+            >
+              + Agregar nueva fila
+            </button>
           </div>
 
           @if (showPreview()) {
@@ -216,7 +291,7 @@ import {
     }
 
     .mk-te-dialog {
-      width: min(920px, 100%);
+      width: min(960px, 100%);
       max-height: 88vh;
       display: flex;
       flex-direction: column;
@@ -252,10 +327,39 @@ import {
       display: flex;
       align-items: center;
       flex-wrap: wrap;
-      gap: 0.4rem;
-      padding: 0.6rem 1.15rem;
+      gap: 0.5rem;
+      padding: 0.55rem 1.15rem;
       border-bottom: 1px solid var(--mk-border);
       background: var(--mk-bg-subtle);
+    }
+
+    .mk-te-stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.18rem 0.45rem;
+      border: 1px solid var(--mk-border-strong);
+      border-radius: var(--mk-radius-sm);
+      background: var(--mk-bg-elevated);
+      font-size: 0.76rem;
+    }
+
+    .mk-te-stepper__label {
+      color: var(--mk-text-muted);
+      font-weight: 550;
+    }
+
+    .mk-te-stepper__val {
+      min-width: 18px;
+      text-align: center;
+      font-family: var(--mk-font-mono);
+      font-weight: 650;
+    }
+
+    .mk-te-presets {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.2rem;
     }
 
     .mk-te-grid-wrap {
@@ -285,6 +389,50 @@ import {
       text-align: center;
       font-size: 0.72rem;
       color: var(--mk-text-subtle);
+    }
+
+    .mk-te-add-col-head,
+    .mk-te-add-col-cell {
+      width: 58px;
+      text-align: center;
+      background: var(--mk-bg-subtle);
+    }
+
+    .mk-add-col-btn {
+      appearance: none;
+      border: 1px dashed var(--mk-border-strong);
+      background: transparent;
+      color: var(--mk-accent);
+      font-size: 0.73rem;
+      font-weight: 600;
+      padding: 0.35rem 0.45rem;
+      border-radius: 5px;
+      cursor: pointer;
+
+      &:hover {
+        background: var(--mk-accent-soft);
+        border-color: var(--mk-accent);
+      }
+    }
+
+    .mk-add-row-bar {
+      width: 100%;
+      margin-top: 0.45rem;
+      appearance: none;
+      border: 1px dashed var(--mk-border-strong);
+      background: var(--mk-bg-subtle);
+      color: var(--mk-accent);
+      font-family: var(--mk-font-sans);
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 0.42rem;
+      border-radius: var(--mk-radius-sm);
+      cursor: pointer;
+
+      &:hover {
+        background: var(--mk-accent-soft);
+        border-color: var(--mk-accent);
+      }
     }
 
     .mk-te-row-ctl {
@@ -390,6 +538,8 @@ import {
   `,
 })
 export class TableEditorModalComponent {
+  private readonly gridWrap = viewChild<ElementRef<HTMLElement>>('gridWrap');
+
   readonly open = input<boolean>(false);
   readonly initialTable = input<ParsedMarkdownTable | null>(null);
 
@@ -399,8 +549,8 @@ export class TableEditorModalComponent {
   readonly headers = signal<string[]>(['Columna 1', 'Columna 2', 'Columna 3']);
   readonly alignments = signal<TableAlignment[]>(['none', 'none', 'none']);
   readonly rows = signal<string[][]>([
-    ['Valor 1', 'Detalle', 'Estado'],
-    ['Valor 2', 'Detalle', 'Estado'],
+    ['', '', ''],
+    ['', '', ''],
   ]);
   readonly showPreview = signal(false);
   readonly statusNote = signal<string | null>(null);
@@ -428,11 +578,54 @@ export class TableEditorModalComponent {
         this.headers.set(['Columna 1', 'Columna 2', 'Columna 3']);
         this.alignments.set(['none', 'none', 'none']);
         this.rows.set([
-          ['Valor 1', 'Descripción', 'Activo'],
-          ['Valor 2', 'Descripción', 'Pendiente'],
+          ['', '', ''],
+          ['', '', ''],
         ]);
       }
     });
+  }
+
+  applySizePreset(rowCount: number, colCount: number): void {
+    this.setColumnCount(colCount);
+    this.setRowCount(rowCount);
+  }
+
+  setRowCount(target: number): void {
+    const safe = Math.max(1, target);
+    const colCount = this.headers().length;
+    this.rows.update((grid) => {
+      if (grid.length === safe) {
+        return grid;
+      }
+      if (grid.length > safe) {
+        return grid.slice(0, safe);
+      }
+      const extra = Array.from({ length: safe - grid.length }, () =>
+        Array.from({ length: colCount }, () => ''),
+      );
+      return [...grid, ...extra];
+    });
+  }
+
+  setColumnCount(target: number): void {
+    const safe = Math.max(1, target);
+    const current = this.headers().length;
+    if (current === safe) {
+      return;
+    }
+    if (current > safe) {
+      this.headers.update((h) => h.slice(0, safe));
+      this.alignments.update((a) => a.slice(0, safe));
+      this.rows.update((grid) => grid.map((r) => r.slice(0, safe)));
+    } else {
+      const addCount = safe - current;
+      this.headers.update((h) => [
+        ...h,
+        ...Array.from({ length: addCount }, (_, i) => `Columna ${current + i + 1}`),
+      ]);
+      this.alignments.update((a) => [...a, ...Array.from({ length: addCount }, () => 'none' as const)]);
+      this.rows.update((grid) => grid.map((r) => [...r, ...Array.from({ length: addCount }, () => '')]));
+    }
   }
 
   updateHeader(colIdx: number, value: string): void {
@@ -448,6 +641,12 @@ export class TableEditorModalComponent {
   addRow(): void {
     const empty = this.headers().map(() => '');
     this.rows.update((grid) => [...grid, empty]);
+  }
+
+  addRowAndFocus(colIdx = 0): void {
+    const nextRowIdx = this.rows().length;
+    this.addRow();
+    setTimeout(() => this.focusCell(nextRowIdx, colIdx), 15);
   }
 
   removeRow(rowIdx: number): void {
@@ -473,6 +672,12 @@ export class TableEditorModalComponent {
     this.rows.update((grid) => grid.map((r) => [...r, '']));
   }
 
+  addColumnAndFocus(): void {
+    const nextColIdx = this.headers().length;
+    this.addColumn();
+    setTimeout(() => this.focusCell(-1, nextColIdx), 15);
+  }
+
   removeColumn(colIdx: number): void {
     if (this.headers().length <= 1) {
       return;
@@ -495,6 +700,40 @@ export class TableEditorModalComponent {
     this.headers.update(swap);
     this.alignments.update(swap);
     this.rows.update((grid) => grid.map(swap));
+  }
+
+  onCellKeyDown(event: KeyboardEvent, rowIdx: number, colIdx: number): void {
+    const rowCount = this.rows().length;
+    const colCount = this.headers().length;
+
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (rowIdx === rowCount - 1) {
+        this.addRowAndFocus(colIdx);
+      } else {
+        this.focusCell(rowIdx + 1, colIdx);
+      }
+    } else if (event.key === 'ArrowDown') {
+      if (rowIdx < rowCount - 1) {
+        event.preventDefault();
+        this.focusCell(rowIdx + 1, colIdx);
+      }
+    } else if (event.key === 'ArrowUp') {
+      if (rowIdx > -1) {
+        event.preventDefault();
+        this.focusCell(rowIdx - 1, colIdx);
+      }
+    } else if (event.key === 'Tab' && !event.shiftKey && rowIdx === rowCount - 1 && colIdx === colCount - 1) {
+      event.preventDefault();
+      this.addRowAndFocus(0);
+    }
+  }
+
+  private focusCell(rowIdx: number, colIdx: number): void {
+    const host = this.gridWrap()?.nativeElement;
+    const inputEl = host?.querySelector<HTMLInputElement>(`input[data-cell="${rowIdx}:${colIdx}"]`);
+    inputEl?.focus();
+    inputEl?.select();
   }
 
   cycleAlignment(colIdx: number): void {
@@ -532,7 +771,7 @@ export class TableEditorModalComponent {
     this.headers.set(parsed.headers);
     this.alignments.set(parsed.alignments);
     this.rows.set(parsed.rows);
-    this.statusNote.set(`Datos tabulares importados (${parsed.headers.length}x${parsed.rows.length}).`);
+    this.statusNote.set(`Datos tabulares importados (${parsed.headers.length}×${parsed.rows.length}).`);
   }
 
   async pasteTsvFromClipboard(): Promise<void> {

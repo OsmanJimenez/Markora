@@ -138,25 +138,45 @@ function buildEditorTheme(dark: boolean, fontSize: number) {
   template: `
     <div class="mk-editor-shell">
       <div class="mk-editor-strip" role="toolbar" aria-label="Formato Markdown">
-        <button type="button" class="mk-strip-btn" title="Encabezado (H2)" (click)="insertBlock('## ')">
+        <button type="button" class="mk-strip-btn" title="Encabezado H1" (click)="insertBlock('# ')">
+          H1
+        </button>
+        <button type="button" class="mk-strip-btn" title="Encabezado H2" (click)="insertBlock('## ')">
           H2
         </button>
-        <button type="button" class="mk-strip-btn" title="Negrita" (click)="wrapSelection('**', '**')">
+        <button type="button" class="mk-strip-btn" title="Encabezado H3" (click)="insertBlock('### ')">
+          H3
+        </button>
+        <span class="mk-strip-sep" aria-hidden="true"></span>
+        <button type="button" class="mk-strip-btn" title="Negrita (Ctrl+B)" (click)="wrapSelection('**', '**')">
           <strong>B</strong>
         </button>
-        <button type="button" class="mk-strip-btn" title="Cursiva" (click)="wrapSelection('*', '*')">
+        <button type="button" class="mk-strip-btn" title="Cursiva (Ctrl+I)" (click)="wrapSelection('*', '*')">
           <em>I</em>
         </button>
+        <button type="button" class="mk-strip-btn" title="Tachado" (click)="wrapSelection('~~', '~~')">
+          <s>S</s>
+        </button>
+        <button type="button" class="mk-strip-btn" title="Código inline (Ctrl+E)" (click)="wrapSelection('\`', '\`')">
+          &lt;/&gt;
+        </button>
+        <span class="mk-strip-sep" aria-hidden="true"></span>
         <button type="button" class="mk-strip-btn" title="Lista" (click)="insertBlock('- ')">
           Lista
         </button>
         <button type="button" class="mk-strip-btn" title="Lista de tareas" (click)="insertBlock('- [ ] ')">
           Checklist
         </button>
-        <button type="button" class="mk-strip-btn" title="Enlace" (click)="insertLink()">
+        <button type="button" class="mk-strip-btn" title="Cita" (click)="insertBlock('> ')">
+          Cita
+        </button>
+        <button type="button" class="mk-strip-btn" title="Alerta GitHub" (click)="insertAlert()">
+          Alerta
+        </button>
+        <button type="button" class="mk-strip-btn" title="Enlace (Ctrl+L)" (click)="insertLink()">
           Enlace
         </button>
-        <button type="button" class="mk-strip-btn" title="Editor visual de tabla" (click)="tableEditorRequested.emit()">
+        <button type="button" class="mk-strip-btn" title="Insertar o editar tabla en el cursor" (click)="tableEditorRequested.emit()">
           Tabla
         </button>
         <button type="button" class="mk-strip-btn" title="Bloque de código" (click)="insertCodeBlock()">
@@ -431,6 +451,17 @@ export class MarkdownEditorComponent implements AfterViewInit {
     return this.view.state.sliceDoc(from, to);
   }
 
+  getCursorLine(): number {
+    if (!this.view) {
+      return 1;
+    }
+    return this.view.state.doc.lineAt(this.view.state.selection.main.head).number;
+  }
+
+  insertAlert(): void {
+    this.insertAtSelection('\n> [!NOTE]\n> Nota importante aquí.\n');
+  }
+
   scrollToLine(lineNumber1Based: number): void {
     if (!this.view) {
       return;
@@ -600,6 +631,27 @@ export class MarkdownEditorComponent implements AfterViewInit {
         search({ top: true }),
         markdown({ base: markdownLanguage, codeLanguages: languages }),
         keymap.of([
+          {
+            key: 'Mod-b',
+            run: () => {
+              this.wrapSelection('**', '**');
+              return true;
+            },
+          },
+          {
+            key: 'Mod-i',
+            run: () => {
+              this.wrapSelection('*', '*');
+              return true;
+            },
+          },
+          {
+            key: 'Mod-e',
+            run: () => {
+              this.wrapSelection('`', '`');
+              return true;
+            },
+          },
           indentWithTab,
           ...defaultKeymap,
           ...historyKeymap,

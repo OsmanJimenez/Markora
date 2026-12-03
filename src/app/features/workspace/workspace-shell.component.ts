@@ -29,7 +29,11 @@ import {
   replaceLineRange,
 } from '../../core/markdown/document-transforms';
 import { MarkdownFormatterService } from '../../core/markdown/formatter.service';
-import { ParsedMarkdownTable, parseMarkdownTableAt } from '../../core/markdown/table-model';
+import {
+  ParsedMarkdownTable,
+  findTableRangeAtLine,
+  parseMarkdownTableAt,
+} from '../../core/markdown/table-model';
 import {
   DocumentHeading,
   MarkdownDiagnosticItem,
@@ -597,6 +601,19 @@ export class WorkspaceShellComponent implements OnInit {
   }
 
   openNewTableEditor(): void {
+    const doc = this.store.activeDocument();
+    if (doc) {
+      const cursorLine = this.editorComp()?.getCursorLine() ?? this.activeCursorLine();
+      const range = findTableRangeAtLine(doc.content, cursorLine);
+      if (range) {
+        const parsed = parseMarkdownTableAt(doc.content, range.startLine, range.endLine);
+        if (parsed) {
+          this.editingTable.set(parsed);
+          this.tableEditorOpen.set(true);
+          return;
+        }
+      }
+    }
     this.editingTable.set(null);
     this.tableEditorOpen.set(true);
   }
