@@ -78,9 +78,9 @@ import { DatabaseService } from '../../../core/persistence/database.service';
                   [value]="settings().readingWidth"
                   (change)="settingsChange.emit({ readingWidth: $any($event.target).value })"
                 >
-                  <option value="narrow">Compacto (64ch)</option>
-                  <option value="standard">Estándar (78ch)</option>
-                  <option value="wide">Ancho completo</option>
+                  <option value="narrow">Compacto (72ch)</option>
+                  <option value="standard">Amplio (1280px)</option>
+                  <option value="wide">Ancho completo (100%)</option>
                 </select>
               </label>
 

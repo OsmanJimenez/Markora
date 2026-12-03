@@ -351,12 +351,12 @@ atr-icon {
   }
 
   table {
-    display: block;
+    display: table;
     width: 100%;
-    overflow-x: auto;
+    max-width: 100%;
     border-collapse: collapse;
     margin: 1rem 0;
-    font-size: 0.89rem;
+    font-size: 0.9rem;
     font-variant-numeric: tabular-nums;
   }
 

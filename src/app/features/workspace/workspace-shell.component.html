@@ -131,17 +131,19 @@
         </button>
 
         @if (store.activeDocument()) {
-          <button
-            atrIconButton
-            size="small"
-            type="button"
-            class="mk-hide-sm"
-            aria-label="Formatear documento"
-            title="Formatear documento (Prettier)"
-            (click)="onFormatDocument()"
-          >
-            <atr-icon name="mk-format" />
-          </button>
+          @if (effectiveViewMode() !== 'preview') {
+            <button
+              atrIconButton
+              size="small"
+              type="button"
+              class="mk-hide-sm"
+              aria-label="Formatear documento"
+              title="Formatear documento (Prettier)"
+              (click)="onFormatDocument()"
+            >
+              <atr-icon name="mk-format" />
+            </button>
+          }
 
           <button
             atrIconButton

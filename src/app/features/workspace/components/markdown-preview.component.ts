@@ -89,6 +89,7 @@ interface SelectedBlockContext {
       <article
         #contentHost
         class="mk-markdown-body"
+        [class.mk-markdown-body--reader]="readerMode()"
         [class.mk-markdown-body--narrow]="readingWidth() === 'narrow'"
         [class.mk-markdown-body--wide]="readingWidth() === 'wide'"
         [style.font-size.px]="previewFontSize()"
@@ -140,7 +141,7 @@ interface SelectedBlockContext {
     }
 
     .mk-preview-scroll--reader {
-      padding: 2rem clamp(1.25rem, 6vw, 4rem) 6rem;
+      padding: 1.5rem clamp(1.25rem, 3vw, 2.75rem) 5rem;
     }
 
     .mk-context-bar {
@@ -199,12 +200,17 @@ interface SelectedBlockContext {
     }
 
     .mk-markdown-body {
-      max-width: 78ch;
+      width: 100%;
+      max-width: 100%;
       margin: 0 auto;
     }
 
+    .mk-markdown-body--reader {
+      max-width: min(1280px, 100%);
+    }
+
     .mk-markdown-body--narrow {
-      max-width: 64ch;
+      max-width: 72ch;
     }
 
     .mk-markdown-body--wide {
