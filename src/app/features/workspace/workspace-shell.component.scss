@@ -460,3 +460,14 @@
     display: none !important;
   }
 }
+
+.mk-status-credit a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+
+  &:hover {
+    color: var(--mk-accent);
+    text-decoration: underline;
+  }
+}

@@ -526,7 +526,14 @@
         @if (pwa.isOffline()) {
           <span class="mk-offline-pill">Sin conexión (Offline)</span>
         }
-        <span>Solo local · IndexedDB</span>
+        <span class="mk-hide-sm">Solo local · IndexedDB</span>
+        <span class="mk-status-sep mk-hide-sm">·</span>
+        <span class="mk-status-credit">
+          © {{ currentYear }} Markora · Desarrollado por
+          <a href="https://osmanjimenez.dev" target="_blank" rel="noopener noreferrer">
+            Osman Jiménez
+          </a>
+        </span>
       </div>
     </footer>
   }

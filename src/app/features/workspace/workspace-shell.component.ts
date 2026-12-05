@@ -103,6 +103,7 @@ const VIEW_MODES: readonly ViewMode[] = ['editor', 'split', 'preview'];
 export class WorkspaceShellComponent implements OnInit {
   protected readonly store = inject(WorkspaceStore);
   protected readonly theme = inject(ThemeService);
+  protected readonly currentYear = new Date().getFullYear();
   protected readonly pwa = inject(PwaUpdateService);
   private readonly importer = inject(FileImportService);
   private readonly exporter = inject(FileExportService);
