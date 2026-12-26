@@ -106,6 +106,28 @@ export class ClipboardSmartService {
     return serializeMarkdownTable(parsed);
   }
 
+  isBareMermaid(text: string): boolean {
+    const source = text.trim();
+    // Only recognize complete, multiline snippets with an explicit diagram declaration.
+    // A Markdown document/fenced snippet must retain its original structure.
+    return source.includes('\n') &&
+      /^(?:(?:flowchart|graph)\s+(?:TB|TD|BT|RL|LR)\s*(?:\n|$)|(?:sequenceDiagram|classDiagram(?:-v2)?|stateDiagram(?:-v2)?|erDiagram|gantt|pie(?:\s+showData)?|journey|mindmap|timeline|gitGraph|quadrantChart|xychart(?:-beta)?)\s*(?:\n|$))/.test(source) &&
+      !/^(?:```|~~~|#\s)/m.test(source);
+  }
+
+  isInsideFencedBlock(precedingMarkdown: string): boolean {
+    let opener: string | null = null;
+    for (const line of precedingMarkdown.split(/\r?\n/)) {
+      const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (!match) continue;
+      if (opener === null) opener = match[1];
+      else if (match[1][0] === opener[0] && match[1].length >= opener.length && !match[2].trim()) {
+        opener = null;
+      }
+    }
+    return opener !== null;
+  }
+
   wrapAsCodeBlock(text: string, language = ''): string {
     const cleanLang = language.trim().replace(/[^a-zA-Z0-9_+-]/g, '');
     const fence = text.includes('```') ? '~~~~' : '```';

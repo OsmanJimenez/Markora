@@ -1,3 +1,4 @@
+import { isSafeRasterDataUrl } from '../io/local-raster-image';
 import { MarkdownDiagnosticItem } from '../models/markdown-document.model';
 import { replaceLineRange } from './document-transforms';
 import { isSeparatorRow, parseMarkdownTableAt, serializeMarkdownTable, splitTableRow } from './table-model';
@@ -198,6 +199,9 @@ export function analyzeMarkdownDiagnostics(
     UNSAFE_LINK_REGEX.lastIndex = 0;
     let unsafeMatch: RegExpExecArray | null;
     while ((unsafeMatch = UNSAFE_LINK_REGEX.exec(line)) !== null) {
+      const image = unsafeMatch.index > 0 && line[unsafeMatch.index - 1] === '!';
+      const destination = unsafeMatch[0].slice(unsafeMatch[0].indexOf('](') + 2, -1).trim();
+      if (image && isSafeRasterDataUrl(destination)) continue;
       diagnostics.push({
         id: `MK-SEC01:${lineNum}:${unsafeMatch.index}`,
         ruleId: 'MK-SEC01',

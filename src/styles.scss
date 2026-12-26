@@ -669,3 +669,12 @@ atr-icon {
     page-break-inside: avoid;
   }
 }
+
+/* Embedded local raster attachments retain their aspect ratio across reading modes. */
+.mk-markdown-body .mk-local-image {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+  border-radius: 0.25rem;
+}

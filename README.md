@@ -36,12 +36,20 @@
 ### Inteligencia estructural y formato local
 - **Navegador estructural (H1–H6):** árbol interactivo con sección activa en vivo, búsqueda de encabezados, plegado de subsecciones, reordenamiento de secciones completas y ajuste de nivel (`H-` / `H+`).
 - **Markdown Intelligence (local, sin IA):** diagnósticos en tiempo real con `@codemirror/lint` (`MD001`, `MD018`, `MD024`, `MD040`, `MD042`, `MD056`, `MK-FENCE`, `MK-SEC01`, `MD009`), correcciones rápidas en 1 clic y formateo bajo demanda con **Prettier Standalone** cargado de forma diferida.
-- **Pegado inteligente local:** convierte HTML enriquecido del portapapeles (sanitizado primero con DOMPurify) a Markdown GFM con `Turndown`, transforma TSV a tablas y envuelve selecciones con URLs seguras.
+- **Pegado inteligente local:** convierte HTML enriquecido del portapapeles (sanitizado primero con DOMPurify) a Markdown GFM con `Turndown`, transforma TSV a tablas, envuelve selecciones con URLs seguras, reconoce código Mermaid multilinea pegado en una línea vacía e inserta imágenes locales del portapapeles.
 - **Comparación documental (`@codemirror/merge`):** compara el documento actual contra su versión original importada, otro documento local o texto pegado temporalmente, con aplicación selectiva de cambios.
 
 ### Markdown avanzado y persistencia
 - **Sintaxis enriquecida:** GFM completo, checklists interactivos, notas al pie (`markdown-it-footnote`), alertas GitHub (`NOTE`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`), bloques `diff` y **diagramas Mermaid** locales con zoom y recuperación ante errores de sintaxis.
 - **Persistencia IndexedDB con Dexie.js:** autoguardado confirmado, detección de conflictos entre pestañas mediante `BroadcastChannel` y política de retención local de 30 días con purga física.
+
+### Imágenes locales y diagramas
+
+- Copia una captura o imagen al portapapeles y pégala dentro del editor. Markora admite PNG, JPEG y WebP estático cuando el navegador entrega el archivo raster. Usa texto seleccionado como descripción alternativa, o edítala en el Markdown.
+- Las imágenes se almacenan dentro del Markdown en IndexedDB, con el mismo autoguardado, deshacer/rehacer, exportación y retención de 30 días del documento. No se crea una copia en la nube ni se almacenan archivos separados. El Markdown exportado incluye los datos de la imagen; puede reimportarse en Markora sin conexión y sin adjuntos adicionales. Otros lectores Markdown pueden bloquear data URI por su propia política.
+- Para mantener documentos portables y la edición ágil, cada imagen admite hasta 1,2 MB (1.200.000 bytes), 4096 px por lado y 16 megapíxeles. Al pegar imágenes se aplica el límite de 2 MiB del documento exportable, incluida la codificación Base64. Si se excede, no se modifica el documento; reduce el tamaño o divide el contenido. No se reduce ni recomprime una imagen sin aviso; se conservan los bytes y metadatos originales.
+- Las imágenes requeridas por URL/remotas, SVG, HTML activo y las imágenes pegadas únicamente como HTML se bloquean; copia los píxeles o exporta el diagrama como PNG. El pegado de archivos depende de lo que el portapapeles del navegador/OS exponga.
+- Mermaid se renderiza con etiquetas SVG sin HTML, conserva el código fuente y admite pegado de sintaxis reconocible sin fence en una línea vacía. También funciona el bloque estándar cercado con lenguaje `mermaid`. Se bloquean configuraciones YAML, recursos externos y directivas que puedan alterar la política estricta. El motor Mermaid carga bajo demanda; para usarlo offline por primera vez deberá haberse cargado previamente en la PWA conectada.
 
 ---
 
@@ -123,3 +131,13 @@ Distribuido bajo licencia **MIT**.
 
 **Osman Jimenez**  
 [Portafolio](https://osmanjimenez.com/) · [GitHub](https://github.com/OsmanJimenez)
+
+### Prueba PWA sin conexión
+
+Para verificar el Service Worker de producción y recuperar un documento con raster y Mermaid sin red (requiere Python 3 y Chromium instalado por Playwright):
+
+```bash
+MARKORA_PRODUCTION_E2E=1 npm run test:e2e -- e2e/offline-attachments.spec.ts
+```
+
+En un entorno con Chromium ya instalado se puede indicar `MARKORA_CHROMIUM_PATH` con su ruta ejecutable.
