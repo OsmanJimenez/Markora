@@ -48,8 +48,18 @@ try {
   await page.locator('.mk-toast').waitFor({ state: 'hidden' });
   await page.locator('.mk-markdown-body h2', { hasText: 'Ruta de publicación' }).evaluate(node => node.scrollIntoView({ block: 'start' }));
   await page.screenshot({ path: 'marketing/screenshots/03-diagrama-oscuro.png' });
+  await page.locator('input[type=file]').setInputFiles([
+    { name: 'notas-arquitectura.md', mimeType: 'text/markdown', buffer: Buffer.from('# Notas de arquitectura\n\nDecisiones del producto local.') },
+    { name: 'criterios-calidad.md', mimeType: 'text/markdown', buffer: Buffer.from('# Criterios de calidad\n\n- [x] Pruebas\n- [ ] Revisión final') },
+  ]);
+  await page.locator('.mk-toast').waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Mostrar u ocultar libreta lateral' }).click();
+  await page.locator('.mk-sidebar').waitFor();
+  await page.locator('.mk-sidebar').getByText('criterios-calidad', { exact: true }).waitFor();
+  await page.locator('.mk-toast').waitFor({ state: 'hidden' });
+  await page.screenshot({ path: 'marketing/screenshots/04-libreta.png' });
   if (external.length) throw new Error('Unexpected external request: ' + external.join(', '));
-  for (const name of ['01-documento.png', '02-editor.png', '03-diagrama-oscuro.png']) {
+  for (const name of ['01-documento.png', '02-editor.png', '03-diagrama-oscuro.png', '04-libreta.png']) {
     const bytes = await readFile('marketing/screenshots/' + name);
     console.log(name, createHash('sha256').update(bytes).digest('hex'));
   }
