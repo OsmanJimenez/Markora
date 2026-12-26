@@ -24,6 +24,12 @@ const ACTIVE_DOC_STORAGE_KEY = 'markora:activeDocId';
 const AUTOSAVE_DEBOUNCE_MS = 400;
 const BROADCAST_CHANNEL_NAME = 'markora-workspace-sync';
 
+interface PendingDocumentPatch {
+  id: string;
+  title?: string;
+  content?: string;
+}
+
 interface TabSyncMessage {
   senderId: string;
   type: 'updated' | 'created' | 'deleted' | 'purged';
@@ -45,7 +51,12 @@ export class WorkspaceStore {
 
   private channel: BroadcastChannel | null = null;
   private autosaveTimer: ReturnType<typeof setTimeout> | null = null;
-  private pendingPatch: { id: string; title?: string; content?: string } | null = null;
+  // Keep edits for each document separately and serialize IndexedDB writes.
+  // An older completion must never replace text typed while it was in flight.
+  private readonly pendingPatches = new Map<string, PendingDocumentPatch>();
+  private saveInFlight: Promise<void> | null = null;
+  private savingPatchId: string | null = null;
+  private discardSavingPatch = false;
 
   // --- Reactive state signals ---
   readonly documents = signal<MarkdownDocument[]>([]);
@@ -248,29 +259,18 @@ export class WorkspaceStore {
       return;
     }
 
-    if (this.pendingPatch?.id === id) {
-      await this.flushPendingSave();
-    }
-
-    this.saveStatus.set('saving');
-    try {
-      const updated = await this.repository.update(id, { title: trimmed });
-      this.documents.update((docs) => docs.map((d) => (d.id === id ? updated : d)));
-      this.saveStatus.set('saved');
-      this.storageError.set(null);
-      this.broadcast({ type: 'updated', documentId: id, updatedAt: updated.updatedAt });
-    } catch (err) {
-      this.handlePersistenceError(err);
-    }
+    this.documents.update((docs) =>
+      docs.map((doc) => (doc.id === id ? { ...doc, title: trimmed, updatedAt: Date.now() } : doc)),
+    );
+    this.scheduleAutosave(id, { title: trimmed });
+    await this.flushPendingSave();
   }
 
   async deleteDocument(id: string): Promise<void> {
-    if (this.pendingPatch?.id === id) {
-      this.cancelAutosave();
-    } else {
-      await this.flushPendingSave();
-    }
-
+    this.cancelAutosave(id);
+    // A write already in progress cannot be cancelled at the IndexedDB level.
+    // Wait for it before deleting, otherwise a late put could recreate the row.
+    await this.flushPendingSave();
     await this.repository.delete(id);
     const remaining = this.documents().filter((d) => d.id !== id);
     this.documents.set(remaining);
@@ -290,48 +290,92 @@ export class WorkspaceStore {
       return;
     }
 
-    this.cancelAutosave();
-    this.saveStatus.set('saving');
-    try {
-      const updated = await this.repository.update(doc.id, { content: doc.originalContent });
-      this.documents.update((docs) => docs.map((d) => (d.id === doc.id ? updated : d)));
-      this.saveStatus.set('saved');
-      this.storageError.set(null);
-      this.broadcast({ type: 'updated', documentId: doc.id, updatedAt: updated.updatedAt });
-    } catch (err) {
-      this.handlePersistenceError(err);
-    }
+    this.cancelAutosave(doc.id);
+    const original = doc.originalContent;
+    this.documents.update((docs) =>
+      docs.map((item) => (item.id === doc.id ? { ...item, content: original, updatedAt: Date.now() } : item)),
+    );
+    this.scheduleAutosave(doc.id, { content: original });
+    await this.flushPendingSave();
   }
 
   async flushPendingSave(): Promise<void> {
-    if (!this.pendingPatch) {
+    // All callers (debounce, Ctrl+S, Android Back and backgrounding) join
+    // the same drain; multiple concurrent puts must not reorder revisions.
+    if (this.saveInFlight) {
+      await this.saveInFlight;
       return;
     }
-    if (this.autosaveTimer !== null) {
-      clearTimeout(this.autosaveTimer);
-      this.autosaveTimer = null;
-    }
+    if (this.pendingPatches.size === 0) return;
 
-    const patch = this.pendingPatch;
-    this.pendingPatch = null;
-    this.saveStatus.set('saving');
-
+    const operation = this.drainPendingSaves();
+    this.saveInFlight = operation;
     try {
-      const updated = await this.repository.update(patch.id, {
-        ...(patch.title !== undefined ? { title: patch.title } : {}),
-        ...(patch.content !== undefined ? { content: patch.content } : {}),
-      });
-      this.documents.update((docs) => docs.map((d) => (d.id === updated.id ? updated : d)));
-      this.saveStatus.set('saved');
-      this.storageError.set(null);
-      this.broadcast({ type: 'updated', documentId: updated.id, updatedAt: updated.updatedAt });
-    } catch (err) {
-      this.handlePersistenceError(err);
+      await operation;
+    } finally {
+      if (this.saveInFlight === operation) this.saveInFlight = null;
+    }
+  }
+
+  private async drainPendingSaves(): Promise<void> {
+    while (this.pendingPatches.size > 0) {
+      if (this.autosaveTimer !== null) {
+        clearTimeout(this.autosaveTimer);
+        this.autosaveTimer = null;
+      }
+
+      const patch = this.pendingPatches.values().next().value!;
+      this.pendingPatches.delete(patch.id);
+      this.savingPatchId = patch.id;
+      this.discardSavingPatch = false;
+      this.saveStatus.set('saving');
+
+      try {
+        const updated = await this.repository.update(patch.id, {
+          ...(patch.title !== undefined ? { title: patch.title } : {}),
+          ...(patch.content !== undefined ? { content: patch.content } : {}),
+        });
+
+        if (!this.discardSavingPatch) {
+          const newer = this.pendingPatches.get(patch.id);
+          this.documents.update((docs) => docs.map((current) => {
+            if (current.id !== updated.id) return current;
+            // Keep the newer draft and its edit timestamp. Replacing it with
+            // the earlier stored snapshot causes CodeMirror to reset selection
+            // and may split or erase text entered during the write.
+            return {
+              ...updated,
+              ...(newer?.title !== undefined ? { title: newer.title } : {}),
+              ...(newer?.content !== undefined ? { content: newer.content } : {}),
+              ...(newer ? { updatedAt: current.updatedAt } : {}),
+            };
+          }));
+          this.storageError.set(null);
+          this.broadcast({ type: 'updated', documentId: updated.id, updatedAt: updated.updatedAt });
+        }
+        this.saveStatus.set(this.pendingPatches.size ? 'unsaved' : 'saved');
+      } catch (err) {
+        if (!this.discardSavingPatch) {
+          // Retain unsaved bytes for an explicit retry or a later edit.
+          // Newer fields win over the failed older patch.
+          this.pendingPatches.set(patch.id, {
+            ...patch,
+            ...this.pendingPatches.get(patch.id),
+          });
+          this.handlePersistenceError(err);
+          return; // Do not repeatedly retry a storage/quota error in a loop.
+        }
+        this.saveStatus.set(this.pendingPatches.size ? 'unsaved' : 'saved');
+      } finally {
+        this.savingPatchId = null;
+        this.discardSavingPatch = false;
+      }
     }
   }
 
   async reloadFromStorage(): Promise<void> {
     this.cancelAutosave();
+    await this.flushPendingSave();
     await this.retention.purgeExpired();
     const docs = await this.repository.listActive();
     this.documents.set(docs);
@@ -394,11 +438,11 @@ export class WorkspaceStore {
   }
 
   private scheduleAutosave(id: string, patch: { title?: string; content?: string }): void {
-    this.pendingPatch = {
+    this.pendingPatches.set(id, {
       id,
-      ...(this.pendingPatch?.id === id ? this.pendingPatch : {}),
+      ...this.pendingPatches.get(id),
       ...patch,
-    };
+    });
     this.saveStatus.set('unsaved');
 
     if (this.autosaveTimer !== null) {
@@ -410,12 +454,18 @@ export class WorkspaceStore {
     }, AUTOSAVE_DEBOUNCE_MS);
   }
 
-  private cancelAutosave(): void {
-    if (this.autosaveTimer !== null) {
+  private cancelAutosave(id?: string): void {
+    if (id !== undefined) {
+      this.pendingPatches.delete(id);
+      if (this.savingPatchId === id) this.discardSavingPatch = true;
+    } else {
+      this.pendingPatches.clear();
+      if (this.savingPatchId !== null) this.discardSavingPatch = true;
+    }
+    if (this.pendingPatches.size === 0 && this.autosaveTimer !== null) {
       clearTimeout(this.autosaveTimer);
       this.autosaveTimer = null;
     }
-    this.pendingPatch = null;
   }
 
   private selectDocumentImmediate(id: string | null): void {
@@ -433,10 +483,10 @@ export class WorkspaceStore {
 
   private handlePurgedDocuments(purgedIds: string[]): void {
     const purgedSet = new Set(purgedIds);
+    for (const id of purgedIds) this.cancelAutosave(id);
     const remaining = this.documents().filter((d) => !purgedSet.has(d.id));
     this.documents.set(remaining);
     if (this.activeDocumentId() && purgedSet.has(this.activeDocumentId()!)) {
-      this.cancelAutosave();
       this.selectDocumentImmediate(remaining[0]?.id ?? null);
       this.compareMode.set(false);
     }
@@ -495,10 +545,10 @@ export class WorkspaceStore {
   }
 
   private async refreshDocumentListQuietly(): Promise<void> {
-    if (this.pendingPatch) {
-      return;
-    }
+    if (this.pendingPatches.size || this.saveInFlight) return;
+    const before = this.documents();
     const docs = await this.repository.listActive();
+    if (this.pendingPatches.size || this.saveInFlight || this.documents() !== before) return;
     this.documents.set(docs);
   }
 
@@ -515,7 +565,7 @@ export class WorkspaceStore {
       return;
     }
     const handler = (event: BeforeUnloadEvent) => {
-      if (this.pendingPatch) {
+      if (this.pendingPatches.size || this.saveInFlight) {
         void this.flushPendingSave();
         event.preventDefault();
         event.returnValue = '';

@@ -76,6 +76,10 @@ public class WorkspaceSmokeTest {
     }
 
     private static void capture(String name) throws Exception {
+        // WebView DOM readiness precedes the compositor's next visible frame.
+        // Wait for stable output so evidence shows the observed state, not a
+        // blank startup or the previous editor frame.
+        SystemClock.sleep(750);
         Bitmap bitmap = instrumentation.getUiAutomation().takeScreenshot();
         assertNotNull("Screenshot unavailable", bitmap);
         File file = new File(instrumentation.getTargetContext().getFilesDir(), name + ".png");
@@ -95,6 +99,7 @@ public class WorkspaceSmokeTest {
             assertEquals("null", evaluate(scenario, "document.querySelector('.mk-banner--danger')?.textContent ?? null"));
             tap(scenario, "document.querySelector('.mk-empty-actions button')");
             await(scenario, "document.querySelector('.mk-markdown-body') || document.querySelector('.cm-content')");
+            capture("native-document");
             tap(scenario, "Array.from(document.querySelectorAll('.mk-mobile-tab')).find(e=>e.textContent.trim()==='Editor')");
             await(scenario, "document.querySelector('.cm-content')");
             tap(scenario, "document.querySelector('.cm-content')");
@@ -129,6 +134,25 @@ public class WorkspaceSmokeTest {
                 await(scenario, "document.querySelector('.mk-markdown-body').textContent.includes('Prueba Android local')");
             } finally {
                 instrumentation.removeMonitor(monitor);
+            }
+            // Extra marketing evidence is optional for this temporary debug
+            // release. Never claim or save a dark capture without observing the
+            // real theme and visible document in the app. Core checks above are
+            // mandatory and have already passed.
+            try {
+                for (int i = 0; i < 3; i++) {
+                    if ("true".equals(evaluate(scenario, "Boolean(document.documentElement.dataset.atrTheme === 'dark')"))) break;
+                    tap(scenario, "document.querySelector('button[aria-label=\"Cambiar tema\"]')");
+                    SystemClock.sleep(350);
+                }
+                if ("true".equals(evaluate(scenario, "Boolean(document.documentElement.dataset.atrTheme === 'dark' && document.querySelector('.mk-markdown-body')?.getBoundingClientRect().height > 0)"))) {
+                    capture("native-dark");
+                    System.out.println("Optional native dark evidence captured.");
+                } else {
+                    System.out.println("Optional native dark evidence not captured.");
+                }
+            } catch (Exception | AssertionError evidenceError) {
+                System.out.println("Optional native dark evidence not available; do not use a dark screenshot.");
             }
         }
     }

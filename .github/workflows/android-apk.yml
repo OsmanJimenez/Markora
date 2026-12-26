@@ -3,6 +3,9 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [android/debug-release.json]
 permissions:
   contents: read
 jobs:
@@ -90,3 +93,52 @@ jobs:
           path: android-smoke-evidence/
           if-no-files-found: ignore
           retention-days: 7
+
+  public-debug-prerelease:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'OsmanJimenez/Markora' && github.event.repository.private == false
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: markora-public-debug-prerelease
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: markora-debug-apk
+          path: release-input
+      - name: Install official tools for independent APK inspection
+        run: |
+          SDK="$RUNNER_TEMP/markora-release-sdk"
+          ARCHIVE="$RUNNER_TEMP/android-cmdline-tools.zip"
+          curl --fail --location --retry 3 "https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip" -o "$ARCHIVE"
+          echo "5fdcc763663eefb86a5b8879697aa6088b041e70  $ARCHIVE" | sha1sum -c -
+          mkdir -p "$SDK/cmdline-tools"
+          unzip -q "$ARCHIVE" -d "$RUNNER_TEMP/markora-release-tools"
+          mv "$RUNNER_TEMP/markora-release-tools/cmdline-tools" "$SDK/cmdline-tools/19.0"
+          export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          (set +o pipefail; yes | "$SDK/cmdline-tools/19.0/bin/sdkmanager" --sdk_root="$SDK" --licenses >/dev/null)
+          "$SDK/cmdline-tools/19.0/bin/sdkmanager" --sdk_root="$SDK" "build-tools;36.0.0"
+      - name: Verify marker, package, version, signature and APK checksum
+        env:
+          CI_ANDROID_RUNTIME_STATUS: ${{ needs.android.outputs.native_runtime_status }}
+          CI_ANDROID_RUNTIME_API: ${{ needs.android.outputs.native_runtime_api }}
+          CI_ANDROID_RUNTIME_REASON: ${{ needs.android.outputs.native_runtime_reason }}
+        run: bash scripts/verify-debug-release.sh
+      - name: Publish immutable temporary debug prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/publish-debug-release.sh
