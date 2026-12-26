@@ -5,6 +5,7 @@ import markdownItFootnote from 'markdown-it-footnote';
 import type Token from 'markdown-it/lib/token.mjs';
 import { DocumentHeading, SourceBlockRange } from '../models/markdown-document.model';
 import { computeHeadingEndLines } from './document-transforms';
+import { isSafeRasterDataUrl } from '../io/local-raster-image';
 import { sanitizeMarkdownHtml } from './html-sanitizer';
 
 export interface RenderedMarkdownResult {
@@ -127,10 +128,17 @@ export class MarkdownRenderService {
   }
 
   private configureSecurityRules(): void {
-    // Block all images/external media before the browser can request them
+    // Markdown-it normally accepts only a subset of raster data URLs. The sanitizer
+    // still independently rejects data: links, and the renderer blocks remote images.
+    const validateLink = this.md.validateLink;
+    this.md.validateLink = (url) => validateLink(url) || isSafeRasterDataUrl(url);
     this.md.renderer.rules.image = (tokens, idx) => {
       const token = tokens[idx];
       const alt = escapeHtml(token.content || 'Imagen');
+      const src = token.attrGet('src') ?? '';
+      if (isSafeRasterDataUrl(src)) {
+        return `<img class="mk-local-image" alt="${alt}" src="${src}" decoding="async">`;
+      }
       return `<span class="mk-blocked-media" title="Imagen externa bloqueada por política local-first">[Imagen bloqueada: ${alt}]</span>`;
     };
   }

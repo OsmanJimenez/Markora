@@ -1,4 +1,5 @@
 import DOMPurify from 'dompurify';
+import { isSafeRasterDataUrl } from '../io/local-raster-image';
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 
@@ -40,12 +41,16 @@ const ALLOWED_TAGS = [
   'mark',
   'sup',
   'sub',
+  'img',
 ];
 
 const ALLOWED_ATTR = [
   'class',
   'id',
   'href',
+  'src',
+  'alt',
+  'decoding',
   'title',
   'rel',
   'target',
@@ -120,6 +125,13 @@ function ensureHooks(): void {
       }
     }
 
+    // The only media exception is a validated, self-contained raster. Never load URLs.
+    if (node.tagName === 'IMG' && !isSafeRasterDataUrl(node.getAttribute('src') ?? '')) {
+      node.parentNode?.removeChild(node);
+    } else if (node.tagName !== 'IMG') {
+      node.removeAttribute('src');
+    }
+
     if (node.tagName === 'INPUT') {
       const inputType = node.getAttribute('type');
       if (inputType !== 'checkbox' || !node.hasAttribute('data-task-line')) {
@@ -161,7 +173,6 @@ export function sanitizeMarkdownHtml(rawHtml: string): string {
       'form',
       'textarea',
       'select',
-      'img',
       'picture',
       'source',
       'video',
@@ -174,7 +185,6 @@ export function sanitizeMarkdownHtml(rawHtml: string): string {
     ],
     FORBID_ATTR: [
       'style',
-      'src',
       'srcset',
       'action',
       'formaction',

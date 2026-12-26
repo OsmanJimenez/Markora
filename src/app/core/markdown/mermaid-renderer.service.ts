@@ -33,6 +33,16 @@ export class MermaidRendererService {
     }
 
     // Strip embedded %%{init:...}%% directives & click handlers that could bypass strict security
+    // Mermaid supports YAML frontmatter config as well as %%{init}%%. Do not
+    // let untrusted Markdown override strict security or SVG-only labels.
+    if (/^---\s*$/m.test(trimmed.split('\n')[0])) {
+      return { error: 'La configuración YAML de Mermaid no está permitida. Pega el código del diagrama sin frontmatter.' };
+    }
+    // Image nodes and HTML media can otherwise request content while Mermaid lays
+    // out its temporary DOM, before the resulting SVG is sanitized.
+    if (/(?:<\s*(?:img|image|iframe|object|embed)\b|\b(?:img|image)\s*:|url\s*\()/i.test(trimmed)) {
+      return { error: 'Las imágenes y recursos externos no están permitidos en diagramas Mermaid.' };
+    }
     const safeCode = trimmed
       .replace(DIRECTIVE_REGEX, '')
       .replace(CLICK_DIRECTIVE_REGEX, '%% blocked-click ');
@@ -53,7 +63,7 @@ export class MermaidRendererService {
           startOnLoad: false,
           securityLevel: 'strict',
           theme,
-          flowchart: { htmlLabels: false },
+          htmlLabels: false, // Mermaid 12 uses the global setting, including class/state diagrams.
           sequence: { useMaxWidth: true },
           maxTextSize: MAX_MERMAID_CHARS,
           deterministicIds: true,
@@ -67,7 +77,7 @@ export class MermaidRendererService {
       // Defense-in-depth SVG sanitization
       const cleanSvg = DOMPurify.sanitize(svg, {
         USE_PROFILES: { svg: true, svgFilters: true },
-        FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'foreignObject'],
+        FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'foreignObject', 'image', 'a'],
         FORBID_ATTR: ['onload', 'onerror', 'onclick', 'onmouseover', 'href', 'xlink:href'],
       });
 

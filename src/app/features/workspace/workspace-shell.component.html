@@ -373,6 +373,7 @@
                   (cursorLineChange)="activeCursorLine.set($event)"
                   (tableEditorRequested)="openNewTableEditor()"
                   (smartPasteOffered)="onSmartPasteOffered($event)"
+                  (pasteFeedback)="showToast($event)"
                 />
               }
 
@@ -408,6 +409,7 @@
                     (cursorLineChange)="activeCursorLine.set($event)"
                     (tableEditorRequested)="openNewTableEditor()"
                     (smartPasteOffered)="onSmartPasteOffered($event)"
+                  (pasteFeedback)="showToast($event)"
                   />
 
                   <mk-markdown-preview

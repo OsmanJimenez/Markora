@@ -39,6 +39,8 @@ import {
   lineNumbers,
 } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
+import { clipboardRasterMarkdown } from '../../../core/io/local-raster-image';
+import { MAX_DOCUMENT_SIZE_BYTES } from '../../../core/io/file-import.service';
 import { ClipboardSmartService } from '../../../core/io/clipboard-smart.service';
 import { analyzeMarkdownDiagnostics } from '../../../core/markdown/diagnostics.engine';
 
@@ -286,6 +288,7 @@ export class MarkdownEditorComponent implements AfterViewInit {
   readonly cursorLineChange = output<number>();
   readonly tableEditorRequested = output<void>();
   readonly smartPasteOffered = output<SmartPasteOffer>();
+  readonly pasteFeedback = output<string>();
 
   private view: EditorView | null = null;
   private isApplyingExternalChange = false;
@@ -397,6 +400,38 @@ export class MarkdownEditorComponent implements AfterViewInit {
       this.view?.destroy();
       this.view = null;
     });
+  }
+
+  private async pasteImages(files: File[], view: EditorView): Promise<void> {
+    const initialDoc = view.state.doc;
+    const documentId = this.documentId();
+    const selection = view.state.selection;
+    try {
+      if (files.length > 4) throw new Error('Pega hasta 4 imágenes a la vez.');
+      if (selection.ranges.length !== 1) throw new Error('Selecciona un único punto de inserción.');
+      const { from, to } = selection.main;
+      const selected = initialDoc.sliceString(from, to);
+      const snippets = await Promise.all(files.map(file => clipboardRasterMarkdown(file, selected)));
+      const preceding = initialDoc.sliceString(Math.max(0, from - 2), from);
+      const following = initialDoc.sliceString(to, Math.min(initialDoc.length, to + 2));
+      const prefix = from === 0 || preceding.endsWith('\n\n') ? '' : preceding.endsWith('\n') ? '\n' : '\n\n';
+      const suffix = following.startsWith('\n\n') ? '' : following.startsWith('\n') ? '\n' : '\n\n';
+      const insert = prefix + snippets.join('\n\n') + suffix;
+      const candidate = initialDoc.sliceString(0, from) + insert + initialDoc.sliceString(to);
+      if (new Blob([candidate]).size > MAX_DOCUMENT_SIZE_BYTES) {
+        throw new Error('El documento con las imágenes supera 2 MB. Reduce las imágenes o usa otro documento.');
+      }
+      // Async decoding must never insert private content into a different document,
+      // overwrite a subsequent edit, or unexpectedly move the user's cursor.
+      if (this.view !== view || this.documentId() !== documentId ||
+          view.state.doc !== initialDoc || !view.state.selection.eq(selection)) {
+        throw new Error('Cambió el documento o la selección. Vuelve a pegar la imagen.');
+      }
+      view.dispatch(view.state.replaceSelection(insert));
+      this.pasteFeedback.emit(files.length === 1 ? 'Imagen local añadida al documento.' : 'Imágenes locales añadidas al documento.');
+    } catch (err) {
+      this.pasteFeedback.emit(err instanceof Error ? err.message : 'No se pudo leer la imagen.');
+    }
   }
 
   /**
@@ -673,6 +708,37 @@ export class MarkdownEditorComponent implements AfterViewInit {
           paste: (event, view) => {
             const plainText = event.clipboardData?.getData('text/plain') ?? '';
             const rawHtml = event.clipboardData?.getData('text/html') ?? '';
+
+            // Clipboard binary images are not HTML. Preserve actual pixels as a
+            // single undoable Markdown edit; never retrieve URLs from clipboard HTML.
+            const files = Array.from(event.clipboardData?.files ?? []).filter(file => file.type.startsWith('image/'));
+            if (!files.length) {
+              for (const item of Array.from(event.clipboardData?.items ?? [])) {
+                if (item.kind === 'file' && item.type.startsWith('image/')) {
+                  const file = item.getAsFile();
+                  if (file) files.push(file);
+                }
+              }
+            }
+            if (files.length) {
+              event.preventDefault();
+              void this.pasteImages(files, view);
+              return true;
+            }
+
+            // Bare Mermaid code copied from a diagram editor needs a Markdown fence.
+            // Preserve plain-text and fenced paste behavior for all other snippets.
+            const caret = view.state.selection.main;
+            const line = view.state.doc.lineAt(caret.from);
+            // Avoid nested fences inside an existing Markdown code block.
+            if (caret.empty && !line.text.trim() && this.smartClipboard.isBareMermaid(plainText) &&
+                !this.smartClipboard.isInsideFencedBlock(view.state.doc.sliceString(0, line.from))) {
+              event.preventDefault();
+              const snippet = this.smartClipboard.wrapAsCodeBlock(plainText.trim(), 'mermaid');
+              view.dispatch(view.state.replaceSelection(snippet + '\n'));
+              this.pasteFeedback.emit('Código Mermaid insertado como diagrama editable.');
+              return true;
+            }
 
             // 1. Pasting a safe URL onto selected text -> wrap as Markdown link
             const { from, to } = view.state.selection.main;
