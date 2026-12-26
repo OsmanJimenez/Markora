@@ -1,4 +1,6 @@
 import { Injectable } from '@angular/core';
+import { writePlatformClipboardText } from './platform-clipboard';
+import { isAndroidApp, NativeDocument } from './native-document.service';
 import { sanitizeMarkdownHtml } from '../markdown/html-sanitizer';
 
 export function buildSafeFileName(title: string): string {
@@ -19,8 +21,12 @@ export class FileExportService {
    * Triggers a local download of the current Markdown document.
    * Never overwrites the user's original file on disk automatically.
    */
-  downloadMarkdown(title: string, content: string): string {
+  async downloadMarkdown(title: string, content: string): Promise<string | null> {
     const fileName = buildSafeFileName(title);
+    if (isAndroidApp()) {
+      const result = await NativeDocument.saveMarkdown({ fileName, content });
+      return result.saved ? fileName : null;
+    }
     const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
 
@@ -40,8 +46,8 @@ export class FileExportService {
   }
 
   async copyMarkdown(content: string): Promise<void> {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(content);
+    if (isAndroidApp() || (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function')) {
+      await writePlatformClipboardText(content);
       return;
     }
     this.fallbackCopyText(content);
@@ -54,6 +60,7 @@ export class FileExportService {
     const safeHtml = sanitizeMarkdownHtml(sanitizedHtml);
 
     if (
+      !isAndroidApp() &&
       typeof navigator !== 'undefined' &&
       navigator.clipboard?.write &&
       typeof ClipboardItem !== 'undefined'
@@ -77,7 +84,11 @@ export class FileExportService {
     return 'plain';
   }
 
-  printDocument(): void {
+  async printDocument(title = 'Markora'): Promise<void> {
+    if (isAndroidApp()) {
+      await NativeDocument.printDocument({ title });
+      return;
+    }
     if (typeof window !== 'undefined' && typeof window.print === 'function') {
       window.print();
     }

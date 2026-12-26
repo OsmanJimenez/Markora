@@ -1,3 +1,4 @@
+import { canReadPlatformClipboard, readPlatformClipboardText } from './platform-clipboard';
 import { Injectable } from '@angular/core';
 
 export const ALLOWED_IMPORT_EXTENSIONS = ['.md', '.markdown', '.txt'] as const;
@@ -98,11 +99,11 @@ export class FileImportService {
   }
 
   async readClipboardMarkdown(): Promise<{ title: string; content: string }> {
-    if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+    if (!canReadPlatformClipboard()) {
       throw new Error('El navegador no permite leer el portapapeles directamente. Usa Ctrl+V.');
     }
 
-    const content = await navigator.clipboard.readText();
+    const content = await readPlatformClipboardText();
     if (!content.trim()) {
       throw new Error('El portapapeles está vacío.');
     }

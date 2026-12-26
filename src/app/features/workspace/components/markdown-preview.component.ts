@@ -1,3 +1,4 @@
+import { writePlatformClipboardText } from '../../../core/io/platform-clipboard';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -594,7 +595,7 @@ export class MarkdownPreviewComponent {
 
   private async copyCode(code: string, button: HTMLButtonElement): Promise<void> {
     try {
-      await navigator.clipboard.writeText(code);
+      await writePlatformClipboardText(code);
       const previous = button.textContent;
       button.textContent = 'Copiado';
       button.classList.add('is-copied');

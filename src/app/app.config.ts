@@ -10,6 +10,7 @@ import {
   ATRALUME_BUILTIN_ICONS,
   provideAtralumeIcons,
 } from '@osmanjimenez/atralume/icon';
+import { isAndroidApp } from './core/io/native-document.service';
 import { routes } from './app.routes';
 import { MARKORA_ICONS } from './core/icons/markora-icons';
 
@@ -20,7 +21,7 @@ export const appConfig: ApplicationConfig = {
     provideAtralume(),
     provideAtralumeIcons([...ATRALUME_BUILTIN_ICONS, ...MARKORA_ICONS]),
     provideServiceWorker('ngsw-worker.js', {
-      enabled: !isDevMode(),
+      enabled: !isDevMode() && !isAndroidApp(),
       registrationStrategy: 'registerWhenStable:30000',
     }),
   ],

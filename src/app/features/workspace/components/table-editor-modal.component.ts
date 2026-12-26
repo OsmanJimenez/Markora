@@ -1,3 +1,4 @@
+import { canReadPlatformClipboard, readPlatformClipboardText } from '../../../core/io/platform-clipboard';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -775,12 +776,12 @@ export class TableEditorModalComponent {
   }
 
   async pasteTsvFromClipboard(): Promise<void> {
-    if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+    if (!canReadPlatformClipboard()) {
       this.statusNote.set('Usa Ctrl+V directamente sobre la tabla para pegar datos TSV.');
       return;
     }
     try {
-      const text = await navigator.clipboard.readText();
+      const text = await readPlatformClipboardText();
       const parsed = parseTsvToTable(text);
       if (!parsed) {
         this.statusNote.set('El portapapeles no contiene datos tabulares TSV válidos.');

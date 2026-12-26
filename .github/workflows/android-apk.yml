@@ -1,0 +1,71 @@
+name: Android APK
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK
+        run: |
+          sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "platform-tools"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run android:sync
+      - name: Build debug APK and instrumented smoke tests
+        working-directory: android
+        run: ./gradlew assembleDebug assembleDebugAndroidTest --no-daemon
+      - name: Inspect APK
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > badging.txt
+          head -15 badging.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" | tee permissions.txt
+          if grep -E 'android.permission.(INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|POST_NOTIFICATIONS)|com.google.android.gms.permission.AD_ID' permissions.txt; then
+            echo "Unexpected broad permission" >&2
+            exit 1
+          fi
+          sha256sum "$APK" > markora-debug.sha256
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: markora-debug-apk
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            markora-debug.sha256
+          retention-days: 7
+      - name: Check emulator infrastructure
+        id: emulator
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::KVM is unavailable on this runner; APK built, Android execution NOT verified."
+          fi
+      - name: Boot Android emulator and run smoke
+        if: steps.emulator.outputs.available == 'true'
+        run: bash scripts/android-emulator-smoke.sh
+      - name: Upload actual native smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: markora-android-smoke
+          path: android-smoke-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
