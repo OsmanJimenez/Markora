@@ -173,3 +173,11 @@ El workflow **Android APK** valida y genera un artefacto debug en PR y ejecució
 No se sustituye el producto web ni se afirma que el APK esté publicado en Google Play.
 
 El enlace público directo del APK se proporcionará únicamente cuando exista una versión de descarga aprobada y verificable. Por ahora el workflow conserva el APK debug como artefacto de pruebas de GitHub Actions.
+
+### Descarga Android temporal (prerelease debug)
+
+La vista pública de [prelanzamientos de Markora](https://github.com/OsmanJimenez/Markora/releases) contiene las descargas que hayan sido publicadas por CI. La primera descarga prevista es el tag [android-debug-0.1.0-preview.1](https://github.com/OsmanJimenez/Markora/releases/tag/android-debug-0.1.0-preview.1), con el APK `markora-0.1.0-debug.apk` y su archivo `.sha256`. Los enlaces estarán activos únicamente después de que el flujo de validación y publicación termine correctamente: [APK debug (descarga directa)](https://github.com/OsmanJimenez/Markora/releases/download/android-debug-0.1.0-preview.1/markora-0.1.0-debug.apk) · [SHA-256](https://github.com/OsmanJimenez/Markora/releases/download/android-debug-0.1.0-preview.1/markora-0.1.0-debug.apk.sha256).
+
+Es una versión **debug temporal para pruebas**, no una versión de producción ni de Google Play. La firma debug puede cambiar entre compilaciones; una mejora futura podría requerir desinstalar antes de instalar otra versión. **Exporta tus documentos antes de desinstalar**: los datos locales de la app se eliminan al desinstalar. Verifica el SHA-256 adjunto y utiliza solamente los archivos de los prelanzamientos de este repositorio.
+
+El propietario activa una nueva descarga haciendo un cambio explícito en `android/debug-release.json` en main a través de un PR. El workflow crea la publicación como prerelease solo después de aprobar la compilación y las validaciones, sin sobrescribir tags o releases existentes. No se incorporan APKs al código fuente ni claves de distribución.

@@ -50,11 +50,14 @@ echo "Starting disposable AOSP API $api emulator, $memory MiB guest RAM." | tee 
     -no-audio -no-snapshot -no-boot-anim -memory "$memory" -cores 2 -accel on \
     >android-smoke-evidence/emulator.log 2>&1 &
 emulator_pid=$!
+is_png() {
+  [[ "$(od -An -tx1 -N8 "$1" | tr -d ' \n')" == "89504e470d0a1a0a" ]]
+}
 cleanup() {
   if [[ -n "${serial:-}" ]]; then
-    for state in start failure editor preview reloaded; do
+    for state in start failure document editor preview reloaded dark; do
       target="android-smoke-evidence/native-$state.png"
-      if ! timeout 15 adb -s "$serial" exec-out run-as dev.osmanjimenez.markora cat "files/native-$state.png" >"$target" 2>/dev/null || ! test -s "$target"; then
+      if ! timeout 15 adb -s "$serial" exec-out run-as dev.osmanjimenez.markora cat "files/native-$state.png" >"$target" 2>/dev/null || ! test -s "$target" || ! is_png "$target"; then
         rm -f "$target"
       fi
     done
@@ -100,6 +103,7 @@ if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$instrument"; 
 for state in editor preview reloaded; do
   timeout 30 adb -s "$serial" exec-out run-as dev.osmanjimenez.markora cat "files/native-$state.png" >"android-smoke-evidence/native-$state.png"
   test -s "android-smoke-evidence/native-$state.png"
+  is_png "android-smoke-evidence/native-$state.png"
 done
 echo "Markora WorkspaceSmokeTest passed on AOSP API $api." | tee -a "$log"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
