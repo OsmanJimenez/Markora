@@ -47,6 +47,18 @@ jobs:
       - name: Build debug APK and instrumented smoke tests
         working-directory: android
         run: ./gradlew assembleDebug assembleDebugAndroidTest --no-daemon
+      - name: Inspect instrumentation APK runner and test classes
+        run: |
+          TEST_APK=android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          TMP=$(mktemp -d)
+          trap 'rm -rf "$TMP"' EXIT
+          unzip -q "$TEST_APK" 'classes*.dex' -d "$TMP"
+          for dex in "$TMP"/classes*.dex; do
+            "$ANDROID_HOME/build-tools/36.0.0/dexdump" "$dex" >> "$TMP/classes.txt"
+          done
+          grep -F "Class descriptor" "$TMP/classes.txt" > "$TMP/descriptors.txt"
+          grep -F "Landroidx/test/runner/AndroidJUnitRunner;" "$TMP/descriptors.txt"
+          grep -F "Ldev/osmanjimenez/markora/WorkspaceSmokeTest;" "$TMP/descriptors.txt"
       - name: Inspect APK
         run: |
           APK=android/app/build/outputs/apk/debug/app-debug.apk
