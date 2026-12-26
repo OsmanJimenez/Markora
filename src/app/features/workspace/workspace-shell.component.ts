@@ -3,6 +3,7 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  effect,
   OnInit,
   computed,
   inject,
@@ -13,6 +14,10 @@ import { AtralumeButton } from '@osmanjimenez/atralume/button';
 import { AtralumeContentSwitcher } from '@osmanjimenez/atralume/content-switcher';
 import { AtralumeIcon } from '@osmanjimenez/atralume/icon';
 import { AtralumeIconButton } from '@osmanjimenez/atralume/icon-button';
+import { App } from '@capacitor/app';
+import { SystemBars, SystemBarsStyle, type PluginListenerHandle } from '@capacitor/core';
+import { canReadPlatformClipboard, readPlatformClipboardText } from '../../core/io/platform-clipboard';
+import { isAndroidApp } from '../../core/io/native-document.service';
 import { CommandRegistryService } from '../../core/commands/command-registry.service';
 import { ClipboardSmartService } from '../../core/io/clipboard-smart.service';
 import { FileExportService } from '../../core/io/file-export.service';
@@ -133,6 +138,14 @@ export class WorkspaceShellComponent implements OnInit {
   readonly activeCursorLine = signal<number>(1);
   readonly toastMessage = signal<string | null>(null);
 
+  private readonly nativeThemeSync = effect(() => {
+    const theme = this.theme.resolvedTheme();
+    if (isAndroidApp()) void SystemBars.setStyle({
+      style: theme === 'dark' ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
+    }).catch(() => undefined);
+  });
+  private nativeBackBusy = false;
+
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private dragDepth = 0;
 
@@ -233,6 +246,10 @@ export class WorkspaceShellComponent implements OnInit {
     void this.store.initialize();
     const unregister = this.registerWorkspaceCommands();
     this.destroyRef.onDestroy(unregister);
+    if (isAndroidApp()) {
+      document.documentElement.dataset['nativeAndroid'] = 'true';
+      this.registerAndroidNavigation();
+    }
 
     if (typeof window !== 'undefined') {
       const mq = window.matchMedia('(max-width: 900px)');
@@ -253,6 +270,65 @@ export class WorkspaceShellComponent implements OnInit {
           clearTimeout(this.toastTimer);
         }
       });
+    }
+  }
+
+  private registerAndroidNavigation(): void {
+    let destroyed = false;
+    const handles: PluginListenerHandle[] = [];
+    const register = (listener: Promise<PluginListenerHandle>) => {
+      void listener.then(handle => {
+        if (destroyed) void handle.remove();
+        else handles.push(handle);
+      }).catch(() => this.showToast('No se pudo activar la navegación de Android.'));
+    };
+    register(App.addListener('backButton', () => void this.handleAndroidBack()));
+    register(App.addListener('appStateChange', state => {
+      if (!state.isActive) void this.store.flushPendingSave();
+    }));
+    this.destroyRef.onDestroy(() => {
+      destroyed = true;
+      for (const handle of handles) void handle.remove();
+    });
+  }
+
+  private async handleAndroidBack(): Promise<void> {
+    if (this.nativeBackBusy) return;
+    this.nativeBackBusy = true;
+    try {
+      // Android dismisses the IME before delivering back to the Activity.
+      // Close overlay layers first, without deleting or replacing document content.
+      const preview = this.previewComp();
+      if (preview?.zoomedMermaidSvg()) { preview.zoomedMermaidSvg.set(null); return; }
+      if (this.pendingDeleteDoc()) { this.pendingDeleteDoc.set(null); return; }
+      if (this.pendingDeleteSection()) { this.pendingDeleteSection.set(null); return; }
+      const layers = [
+        this.confirmRestoreOpen, this.tableEditorOpen, this.settingsOpen,
+        this.paletteOpen, this.searchOpen, this.diagnosticsOpen, this.copyMenuOpen,
+      ];
+      for (const layer of layers) {
+        if (layer()) { layer.set(false); return; }
+      }
+      if (preview?.activeBlock()) { preview.clearActiveBlock(); return; }
+      if (this.focusMode()) { this.toggleFocusMode(false); return; }
+      if (this.store.compareMode()) { this.store.compareMode.set(false); return; }
+      if (this.store.sidebarOpen() && this.isMobile()) { this.store.sidebarOpen.set(false); return; }
+      if (this.store.viewMode() === 'editor' && this.isMobile()) {
+        await this.store.flushPendingSave();
+        this.store.setViewMode('preview');
+        return;
+      }
+      await this.store.flushPendingSave();
+      if (this.store.saveStatus() !== 'saved') {
+        this.showToast('Hay cambios sin guardar. Exporta una copia antes de salir.');
+        return;
+      }
+      // The workspace is the root view; minimize instead of terminating the app.
+      await App.minimizeApp();
+    } catch {
+      this.showToast('No se pudo completar la navegación de Android.');
+    } finally {
+      this.nativeBackBusy = false;
     }
   }
 
@@ -321,11 +397,20 @@ export class WorkspaceShellComponent implements OnInit {
   }
 
   async onCreateFromTemplate(templateId: string): Promise<void> {
-    await this.store.createFromTemplate(templateId);
-    if (this.isMobile()) {
-      this.store.sidebarOpen.set(false);
+    try {
+      await this.store.createFromTemplate(templateId);
+      this.store.storageError.set(null);
+      if (this.isMobile()) {
+        this.store.sidebarOpen.set(false);
+      }
+      this.showToast('Documento creado en tu espacio local');
+    } catch (error) {
+      // A storage failure must leave the current view intact and give the user
+      // a recoverable message, rather than surface an uncaught browser error.
+      const reason = error instanceof Error ? error.name : 'Error';
+      this.store.storageError.set(`No se pudo crear el documento local (${reason}). Inténtalo de nuevo.`);
+      this.showToast('No se pudo crear el documento. Tus documentos anteriores no se modificaron.');
     }
-    this.showToast('Documento creado en tu espacio local');
   }
 
   async onSelectDocument(id: string): Promise<void> {
@@ -361,12 +446,12 @@ export class WorkspaceShellComponent implements OnInit {
   }
 
   async onPasteSmartIntoEditor(mode: 'markdown' | 'code'): Promise<void> {
-    if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+    if (!canReadPlatformClipboard()) {
       this.showToast('Usa Ctrl+V dentro del editor.');
       return;
     }
     try {
-      const text = await navigator.clipboard.readText();
+      const text = await readPlatformClipboardText();
       if (!text.trim()) {
         this.showToast('El portapapeles está vacío.');
         return;
@@ -406,18 +491,19 @@ export class WorkspaceShellComponent implements OnInit {
     this.showToast(offer.isTsv ? 'Convertido a tabla Markdown GFM' : 'HTML convertido a Markdown limpio');
   }
 
-  onDownloadActive(): void {
+  async onDownloadActive(): Promise<void> {
     const doc = this.store.activeDocument();
-    if (!doc) {
-      return;
-    }
-    const fileName = this.exporter.downloadMarkdown(doc.title, doc.content);
-    this.showToast(`Descargado: ${fileName}`);
+    if (!doc) return;
+    await this.onDownloadDocument(doc);
   }
 
-  onDownloadDocument(doc: MarkdownDocument): void {
-    const fileName = this.exporter.downloadMarkdown(doc.title, doc.content);
-    this.showToast(`Descargado: ${fileName}`);
+  async onDownloadDocument(doc: MarkdownDocument): Promise<void> {
+    try {
+      const fileName = await this.exporter.downloadMarkdown(doc.title, doc.content);
+      if (fileName) this.showToast(isAndroidApp() ? `Guardado: ${fileName}` : `Descargado: ${fileName}`);
+    } catch {
+      this.showToast('No se pudo guardar el archivo. Inténtalo de nuevo.');
+    }
   }
 
   async onCopyMarkdown(): Promise<void> {
@@ -444,9 +530,13 @@ export class WorkspaceShellComponent implements OnInit {
     );
   }
 
-  onPrintDocument(): void {
+  async onPrintDocument(): Promise<void> {
     this.copyMenuOpen.set(false);
-    this.exporter.printDocument();
+    try {
+      await this.exporter.printDocument(this.store.activeDocument()?.title ?? 'Markora');
+    } catch {
+      this.showToast('No se pudo abrir el sistema de impresión.');
+    }
   }
 
   onContentChange(nextContent: string): void {

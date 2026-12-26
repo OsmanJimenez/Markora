@@ -10,3 +10,7 @@ Thumbs.db
 *.log
 .env
 .env.*
+
+*.jks
+*.keystore
+android-smoke-evidence/

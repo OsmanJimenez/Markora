@@ -141,3 +141,35 @@ MARKORA_PRODUCTION_E2E=1 npm run test:e2e -- e2e/offline-attachments.spec.ts
 ```
 
 En un entorno con Chromium ya instalado se puede indicar `MARKORA_CHROMIUM_PATH` con su ruta ejecutable.
+
+## Aplicación Android (Capacitor)
+
+Markora conserva su versión web/PWA y añade una aplicación Android instalable sin servidor. El código fuente, almacenamiento Dexie, retención de 30 días y recursos visuales son los mismos. La aplicación compila los recursos en el APK con base `/` y sin service worker: no usa una URL remota ni el caché de la PWA para arrancar. La compilación web existente, incluido GitHub Pages, sigue siendo independiente.
+
+### Compilar un APK de pruebas
+
+Requisitos: Node.js 24, **JDK 21** (con javac), Android SDK Platform 37.0, Build Tools 36.0.0 y licencias del SDK aceptadas. El Gradle Wrapper queda versionado. Configura `JAVA_HOME` y `ANDROID_HOME` con tus instalaciones locales.
+
+```bash
+npm ci
+npm run typecheck
+npm test
+npm run android:apk
+# android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+El workflow **Android APK** valida y genera un artefacto debug en PR y ejecución manual; no despliega ni firma una versión de distribución. La firma debug del SDK es solo para instalar y probar. Para una futura AAB, `npm run android:aab` prepara el artefacto sin configurar claves de publicación; la firma de distribución debe realizarse separadamente con credenciales privadas, nunca en Git.
+
+### Comportamiento móvil
+
+- El WebView usa IndexedDB propio, separado del almacenamiento web del navegador. Exporta/importa Markdown para mover documentos; no hay migración automática entre orígenes.
+- El selector Android abre archivos locales y el botón Descargar usa el selector de guardado nativo (SAF), sin permiso de almacenamiento amplio. El usuario elige explícitamente el destino; cancelar no modifica el documento.
+- El portapapeles explícito usa el adaptador nativo. La copia rica en Android degrada a texto plano; el pegado de imágenes depende del soporte real de ClipboardEvent del WebView/teclado.
+- Android Atrás intenta cerrar capas del workspace antes de volver de Editor a Lectura y minimizar; se solicita guardar borradores antes de minimizar y al pasar a segundo plano. La pérdida de proceso abrupta aún depende del autoguardado existente.
+- Los colores de barras del sistema se sincronizan con el tema y el WebView usa los insets de Capacitor y ajuste de teclado del sistema.
+- No se declara acceso a Internet ni permisos de almacenamiento amplio. Las copias automáticas de Android están deshabilitadas. Los datos y exportaciones no tienen cifrado adicional de Markora.
+- Política individual: [privacidad](public/privacy.html). Materiales y descripción comercial: [marketing/play-store/listing.md](marketing/play-store/listing.md). Plan y evidencia de pruebas: [docs/ANDROID-TESTING.md](docs/ANDROID-TESTING.md).
+
+No se sustituye el producto web ni se afirma que el APK esté publicado en Google Play.
+
+El enlace público directo del APK se proporcionará únicamente cuando exista una versión de descarga aprobada y verificable. Por ahora el workflow conserva el APK debug como artefacto de pruebas de GitHub Actions.

@@ -1,3 +1,4 @@
+import { canReadPlatformClipboard, readPlatformClipboardText } from '../../../core/io/platform-clipboard';
 import {
   AfterViewInit,
   ChangeDetectionStrategy,
@@ -291,9 +292,9 @@ export class DiffViewerComponent implements AfterViewInit {
   }
 
   async pasteTemporaryReference(): Promise<void> {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+    if (canReadPlatformClipboard()) {
       try {
-        const text = await navigator.clipboard.readText();
+        const text = await readPlatformClipboardText();
         if (text) {
           this.pastedReference.set(text);
         }
