@@ -6,6 +6,9 @@ import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.os.SystemClock;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.InputDevice;
+import org.json.JSONArray;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -40,7 +43,36 @@ public class WorkspaceSmokeTest {
             if ("true".equals(evaluate(scenario, "Boolean(" + expression + ")"))) return;
             SystemClock.sleep(250);
         }
+        try {
+            capture("native-failure");
+            System.out.println("Synthetic test UI: " + evaluate(scenario, "document.body.innerText.slice(0,1000)"));
+            System.out.println("Synthetic test diagnostics: " + evaluate(scenario, "JSON.stringify(window.__markoraCiErrors || [])"));
+        } catch (Exception diagnosticError) {
+            System.out.println("Synthetic diagnostic capture unavailable");
+        }
         fail("Expected WebView state not reached: " + expression);
+    }
+
+    private static void tap(ActivityScenario<MainActivity> scenario, String elementExpression) throws Exception {
+        JSONArray rect = new JSONArray(evaluate(scenario, "(()=>{const el=" + elementExpression +
+            "; if(!el) return null; el.scrollIntoView({block:'nearest',inline:'nearest'}); const r=el.getBoundingClientRect(); return [(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2,(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2,window.devicePixelRatio]})()"));
+        int[] origin = new int[2];
+        scenario.onActivity(activity -> activity.getBridge().getWebView().getLocationOnScreen(origin));
+        float x = (float) (origin[0] + rect.getDouble(0) * rect.getDouble(2));
+        float y = (float) (origin[1] + rect.getDouble(1) * rect.getDouble(2));
+        long time = SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, x, y, 0);
+        MotionEvent up = MotionEvent.obtain(time, time + 80, MotionEvent.ACTION_UP, x, y, 0);
+        down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try {
+            assertTrue("Native touch down rejected", instrumentation.getUiAutomation().injectInputEvent(down, true));
+            SystemClock.sleep(80);
+            assertTrue("Native touch up rejected", instrumentation.getUiAutomation().injectInputEvent(up, true));
+        } finally {
+            down.recycle();
+            up.recycle();
+        }
     }
 
     private static void capture(String name) throws Exception {
@@ -58,11 +90,15 @@ public class WorkspaceSmokeTest {
         assertEquals("dev.osmanjimenez.markora", instrumentation.getTargetContext().getPackageName());
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             await(scenario, "document.documentElement.dataset.nativeAndroid === 'true' && document.querySelector('.mk-empty-stage')");
-            evaluate(scenario, "document.querySelector('.mk-empty-actions button').click()");
+            evaluate(scenario, "window.__markoraCiErrors=[]; window.addEventListener('error', e=>window.__markoraCiErrors.push({message:e.message, line:e.lineno})); window.addEventListener('unhandledrejection',e=>window.__markoraCiErrors.push({name:e.reason?.name,message:String(e.reason?.message || e.reason)}));");
+            capture("native-start");
+            assertEquals("null", evaluate(scenario, "document.querySelector('.mk-banner--danger')?.textContent ?? null"));
+            tap(scenario, "document.querySelector('.mk-empty-actions button')");
             await(scenario, "document.querySelector('.mk-markdown-body') || document.querySelector('.cm-content')");
-            evaluate(scenario, "Array.from(document.querySelectorAll('.mk-mobile-tab')).find(e=>e.textContent.trim()==='Editor')?.click()");
+            tap(scenario, "Array.from(document.querySelectorAll('.mk-mobile-tab')).find(e=>e.textContent.trim()==='Editor')");
             await(scenario, "document.querySelector('.cm-content')");
-            evaluate(scenario, "document.querySelector('.cm-content').focus(); document.execCommand('insertText',false,'# Prueba Android local\\n\\n')");
+            tap(scenario, "document.querySelector('.cm-content')");
+            instrumentation.sendStringSync("Prueba Android local");
             await(scenario, "document.querySelector('.cm-content').textContent.includes('Prueba Android local')");
             await(scenario, "document.querySelector('.mk-statusbar').textContent.includes('Guardado localmente')");
             capture("native-editor");
@@ -86,7 +122,7 @@ public class WorkspaceSmokeTest {
             Instrumentation.ActivityMonitor monitor = instrumentation.addMonitor(filter,
                 new Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null), true);
             try {
-                evaluate(scenario, "document.querySelector('button[aria-label=\"Descargar Markdown\"]').click()");
+                tap(scenario, "document.querySelector('button[aria-label=\"Descargar Markdown\"]')");
                 long end = SystemClock.elapsedRealtime() + 10_000;
                 while (monitor.getHits() == 0 && SystemClock.elapsedRealtime() < end) SystemClock.sleep(100);
                 assertTrue("Native document picker intent not launched", monitor.getHits() > 0);

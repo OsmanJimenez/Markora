@@ -397,11 +397,20 @@ export class WorkspaceShellComponent implements OnInit {
   }
 
   async onCreateFromTemplate(templateId: string): Promise<void> {
-    await this.store.createFromTemplate(templateId);
-    if (this.isMobile()) {
-      this.store.sidebarOpen.set(false);
+    try {
+      await this.store.createFromTemplate(templateId);
+      this.store.storageError.set(null);
+      if (this.isMobile()) {
+        this.store.sidebarOpen.set(false);
+      }
+      this.showToast('Documento creado en tu espacio local');
+    } catch (error) {
+      // A storage failure must leave the current view intact and give the user
+      // a recoverable message, rather than surface an uncaught browser error.
+      const reason = error instanceof Error ? error.name : 'Error';
+      this.store.storageError.set(`No se pudo crear el documento local (${reason}). Inténtalo de nuevo.`);
+      this.showToast('No se pudo crear el documento. Tus documentos anteriores no se modificaron.');
     }
-    this.showToast('Documento creado en tu espacio local');
   }
 
   async onSelectDocument(id: string): Promise<void> {

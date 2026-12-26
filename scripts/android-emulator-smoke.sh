@@ -52,6 +52,12 @@ echo "Starting disposable AOSP API $api emulator, $memory MiB guest RAM." | tee 
 emulator_pid=$!
 cleanup() {
   if [[ -n "${serial:-}" ]]; then
+    for state in start failure editor preview reloaded; do
+      target="android-smoke-evidence/native-$state.png"
+      if ! timeout 15 adb -s "$serial" exec-out run-as dev.osmanjimenez.markora cat "files/native-$state.png" >"$target" 2>/dev/null || ! test -s "$target"; then
+        rm -f "$target"
+      fi
+    done
     timeout 25 adb -s "$serial" logcat -d >android-smoke-evidence/logcat.txt || true
     timeout 15 adb -s "$serial" emu kill >>"$log" 2>&1 || true
   fi
