@@ -8,6 +8,7 @@ import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.InputDevice;
+import android.view.accessibility.AccessibilityNodeInfo;
 import org.json.JSONArray;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -76,6 +77,28 @@ public class WorkspaceSmokeTest {
         }
     }
 
+    // Android exposes the welcome action through WebView accessibility. Use
+    // the real semantic action for startup; editor/IME/Back remain native
+    // touchscreen checks. This avoids the first synthetic tap being lost while
+    // the WebView compositor settles after ActivityScenario.launch.
+    private static void clickWelcomeAction() throws Exception {
+        long end = SystemClock.elapsedRealtime() + 10000;
+        while (SystemClock.elapsedRealtime() < end) {
+            AccessibilityNodeInfo root = instrumentation.getUiAutomation().getRootInActiveWindow();
+            if (root != null) {
+                for (AccessibilityNodeInfo found : root.findAccessibilityNodeInfosByText("Nuevo documento")) {
+                    boolean exact = "Nuevo documento".equals(String.valueOf(found.getText()).trim()) || "Nuevo documento".equals(String.valueOf(found.getContentDescription()).trim());
+                    if (!exact || !found.isEnabled() || !found.isVisibleToUser()) continue;
+                    AccessibilityNodeInfo node = found;
+                    for (int i = 0; i < 4 && !node.isClickable() && node.getParent() != null; i++) node = node.getParent();
+                    if (node.isClickable() && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+                }
+            }
+            SystemClock.sleep(250);
+        }
+        fail("Native accessibility welcome action unavailable");
+    }
+
     private static void capture(String name) throws Exception {
         // WebView DOM readiness precedes the compositor's next visible frame.
         // Wait for stable output so evidence shows the observed state, not a
@@ -98,7 +121,11 @@ public class WorkspaceSmokeTest {
             evaluate(scenario, "window.__markoraCiErrors=[]; window.addEventListener('error', e=>window.__markoraCiErrors.push({message:e.message, line:e.lineno})); window.addEventListener('unhandledrejection',e=>window.__markoraCiErrors.push({name:e.reason?.name,message:String(e.reason?.message || e.reason)}));");
             capture("native-start");
             assertEquals("null", evaluate(scenario, "document.querySelector('.mk-banner--danger')?.textContent ?? null"));
-            tap(scenario, "document.querySelector('.mk-empty-actions button')");
+            evaluate(scenario, "window.__qaWelcomeEvents=[];document.addEventListener('click',e=>{const b=e.target.closest('button');if(b)window.__qaWelcomeEvents.push(b.innerText.trim())},true);");
+            String viewport=evaluate(scenario, "JSON.stringify({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,hit:document.querySelector('.mk-empty-actions button')?.innerText.trim()})");
+            System.out.println("Synthetic welcome viewport: " + viewport);
+            clickWelcomeAction();
+            await(scenario, "window.__qaWelcomeEvents.includes('Nuevo documento')");
             await(scenario, "document.querySelector('.mk-markdown-body') || document.querySelector('.cm-content')");
             capture("native-document");
             tap(scenario, "Array.from(document.querySelectorAll('.mk-mobile-tab')).find(e=>e.textContent.trim()==='Editor')");
