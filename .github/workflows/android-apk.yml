@@ -14,6 +14,9 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -32,6 +35,9 @@ jobs:
       native_runtime_reason: ${{ steps.runtime.outputs.reason }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -106,6 +112,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -138,9 +147,10 @@ jobs:
       - name: Materialize hash-verified toolkit and generate disposable test anchors
         env:
           PHOTOLAYRA_OTA_FIXTURE: 'true'
+          FIXTURE_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           node scripts/materialize-ota-runtime.mjs
-          node .ota-runtime/generated/scripts/prepare-ota-fixtures.mjs
+          GITHUB_SHA="$FIXTURE_SOURCE_SHA" node .ota-runtime/generated/scripts/prepare-ota-fixtures.mjs
       - name: Verify native-only OTA policy
         run: |
           (cd .ota-runtime/generated && bash scripts/test-capgo-hardening.sh && bash scripts/test-capgo-local-policy.sh)

@@ -96,6 +96,7 @@ test -s "$apk"
 test -s "$test_apk"
 timeout 120 adb -s "$serial" install -r "$apk" | tee -a "$log"
 timeout 120 adb -s "$serial" install -r "$test_apk" | tee -a "$log"
+if [[ "${PHOTOLAYRA_OTA_FIXTURE:-false}" != true ]]; then
 instrument=android-smoke-evidence/instrumentation.txt
 timeout 420 adb -s "$serial" shell am instrument -w -r -e class dev.osmanjimenez.markora.WorkspaceSmokeTest dev.osmanjimenez.markora.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$instrument" | tee -a "$log"
 grep -Eq '^OK \(1 test\)' "$instrument"
@@ -107,7 +108,7 @@ for state in editor preview reloaded; do
   is_png "android-smoke-evidence/native-$state.png"
 done
 echo "Markora WorkspaceSmokeTest passed on AOSP API $api." | tee -a "$log"
-if [[ "${PHOTOLAYRA_OTA_FIXTURE:-false}" == true ]]; then
+else
   adb_cmd shell pm clear dev.osmanjimenez.markora | grep -Fx Success
   ota=android-smoke-evidence/ota-instrumentation.txt
   timeout 600 adb -s "$serial" shell am instrument -w -r -e class dev.osmanjimenez.markora.ota.MarkoraOtaIntegrationTest dev.osmanjimenez.markora.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$ota" | tee -a "$log"

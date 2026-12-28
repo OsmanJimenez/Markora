@@ -50,12 +50,13 @@ public class WorkspaceSmokeTest {
         } catch (Exception diagnosticError) {
             System.out.println("Synthetic diagnostic capture unavailable");
         }
-        fail("Expected WebView state not reached: " + expression);
+        fail("Expected WebView state not reached: " + expression + " UI=" + evaluate(scenario, "document.body.innerText.slice(0,1200)") + " errors=" + evaluate(scenario, "JSON.stringify(window.__markoraCiErrors || [])"));
     }
 
     private static void tap(ActivityScenario<MainActivity> scenario, String elementExpression) throws Exception {
         JSONArray rect = new JSONArray(evaluate(scenario, "(()=>{const el=" + elementExpression +
-            "; if(!el) return null; el.scrollIntoView({block:'nearest',inline:'nearest'}); const r=el.getBoundingClientRect(); return [(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2,(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2,window.devicePixelRatio]})()"));
+            "; if(!el) return null; el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'}); const r=el.getBoundingClientRect(); const x=(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2,y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2; return [x,y,window.devicePixelRatio,el.contains(document.elementFromPoint(x,y))]})()"));
+        assertTrue("Expected touch hit target: " + elementExpression + " rect=" + rect, rect.getBoolean(3));
         int[] origin = new int[2];
         scenario.onActivity(activity -> activity.getBridge().getWebView().getLocationOnScreen(origin));
         float x = (float) (origin[0] + rect.getDouble(0) * rect.getDouble(2));

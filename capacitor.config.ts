@@ -48,12 +48,7 @@ const config: CapacitorConfig = {
   },
   ios: { includePlugins: basePlugins },
   plugins: {
-    SystemBars: {
-      insetsHandling: 'native',
-      initialViewportFitValueHint: 'cover',
-      style: 'DEFAULT',
-      hidden: false
-    },
+    SystemBars: { insetsHandling: 'native' },
     ...(enabled ? {
       CapacitorUpdater: {
         publicKey: otaPublicKey,
