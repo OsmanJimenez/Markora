@@ -56,7 +56,7 @@ is_png() {
 }
 cleanup() {
   if [[ -n "${serial:-}" ]]; then
-    for state in start failure document editor preview reloaded dark; do
+    for state in start failure document editor preview reloaded dark quickstep-anr; do
       target="android-smoke-evidence/native-$state.png"
       if ! timeout 15 adb -s "$serial" exec-out run-as dev.osmanjimenez.markora cat "files/native-$state.png" >"$target" 2>/dev/null || ! test -s "$target" || ! is_png "$target"; then
         rm -f "$target"
@@ -87,6 +87,13 @@ adb_cmd shell pm path android | grep -q '^package:' || unavailable boot-failed
 
 # No infra fallback below: once the app is installed, test/launch failures are failures.
 adb_cmd shell input keyevent 82
+# Work around real, captured Quickstep launcher ANRs on this disposable AOSP image.
+# Never stop Markora or suppress app ANRs; only isolate the exact system launcher.
+if adb_cmd shell pm path com.android.launcher3 | grep -q '^package:'; then
+  adb_cmd shell am force-stop com.android.launcher3
+  echo 'Isolated disposable AOSP Quickstep launcher before app instrumentation.' | tee -a "$log"
+fi
+sleep 4
 adb_cmd shell settings put global window_animation_scale 0
 adb_cmd shell settings put global transition_animation_scale 0
 adb_cmd shell settings put global animator_duration_scale 0
