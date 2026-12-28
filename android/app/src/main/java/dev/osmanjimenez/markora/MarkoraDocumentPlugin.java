@@ -18,6 +18,11 @@ import java.nio.charset.StandardCharsets;
 
 @CapacitorPlugin(name = "MarkoraDocument")
 public class MarkoraDocumentPlugin extends Plugin {
+    private volatile Uri fixtureLastDocument;
+    Uri consumeFixtureDocument() {
+        if (!BuildConfig.PHOTOLAYRA_OTA_FIXTURE) throw new SecurityException("QA fixture disabled");
+        Uri result=fixtureLastDocument; fixtureLastDocument=null; return result;
+    }
     @PluginMethod
     public void saveMarkdown(PluginCall call) {
         String fileName = call.getString("fileName", "markora-documento.md");
@@ -92,6 +97,7 @@ public class MarkoraDocumentPlugin extends Plugin {
                 byte[] bytes = call.getString("content", "").getBytes(StandardCharsets.UTF_8);
                 if (bytes.length > 16 * 1024 * 1024) throw new java.io.IOException("Copia demasiado grande");
                 stream.write(bytes); stream.flush();
+                if (BuildConfig.PHOTOLAYRA_OTA_FIXTURE) fixtureLastDocument=uri;
                 JSObject status = new JSObject(); status.put("saved", true); call.resolve(status);
             } catch (Exception e) { call.reject("No se pudo guardar la copia"); }
         });

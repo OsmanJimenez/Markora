@@ -7,18 +7,18 @@ interface Status {enabled:boolean;version?:string;revision:number;pending:boolea
 interface Available {available:true;version:string;revision:number;bytes:number;token:string}
 interface NativeOta {status():Promise<Status>;check():Promise<Available|{available:false;reason?:string}>;downloadAndSchedule(options:{revision:number;token:string}):Promise<{scheduled:boolean;revision:number}>;activate():Promise<{activated:boolean;revision:number}>;}
 const ota=registerPlugin<NativeOta>('PhotoLayraOta');
-const updater=registerPlugin<{notifyAppReady():Promise<unknown>;reload():Promise<void>}>('CapacitorUpdater');
+const updater=registerPlugin<{notifyAppReady():Promise<unknown>;reload():Promise<void>;current():Promise<{bundle?:{version?:string;id?:string}}>}>('CapacitorUpdater');
 @Injectable({providedIn:'root'})
 export class MarkoraOtaService{
  private store=inject(WorkspaceStore);private db=inject(DatabaseService).db;
  readonly state=signal<Status|null>(null);readonly enabled=signal(false);readonly offer=signal<Available|null>(null);
- readonly busy=signal(false);readonly message=signal('');
+ readonly busy=signal(false);readonly message=signal('');readonly webVersion=signal('Incluida en APK');
  private started=false;private readySent=false;private checkingHealth=false;
  constructor(){effect(()=>{if(this.enabled()&&!this.store.loading()&&!this.store.storageError())void this.health();});}
  start(){if(this.started)return;this.started=true;
   if(!Capacitor.isNativePlatform()||Capacitor.getPlatform()!=='android'||!Capacitor.isPluginAvailable('PhotoLayraOta')||!Capacitor.isPluginAvailable('CapacitorUpdater'))return;
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){void this.refresh();void this.health();}});void this.refresh();}
- async refresh(){try{const s=await ota.status();this.state.set(s);this.enabled.set(s.enabled===true);if(s.pending)this.offer.set(null);}catch{this.enabled.set(false);}}
+ async refresh(){try{const s=await ota.status();this.state.set(s);this.enabled.set(s.enabled===true);if(s.pending)this.offer.set(null);if(s.enabled){try{const c=await updater.current();this.webVersion.set(c.bundle?.id==='builtin'||!c.bundle?.version?'Incluida en APK':c.bundle.version);}catch{this.webVersion.set('No disponible');}}}catch{this.enabled.set(false);}}
  private healthy(){return !document.hidden&&!this.store.loading()&&!this.store.storageError()&&this.store.saveStatus()==='saved'&&!!document.querySelector('.mk-empty-stage,.mk-markdown-body,.cm-content');}
  private async health(){if(!this.enabled()||this.readySent||this.checkingHealth||document.hidden)return;this.checkingHealth=true;
   try{const end=performance.now()+24000;while(!this.healthy()&&performance.now()<end)await new Promise(r=>setTimeout(r,100));if(!this.healthy())return;

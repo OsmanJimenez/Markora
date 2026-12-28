@@ -151,11 +151,11 @@ import { DatabaseService } from '../../../core/persistence/database.service';
             <section class="mk-settings-group">
               <h3>Copias de la libreta</h3>
               <p class="mk-settings-note">Conserva documentos originales, identificadores y fechas. Restaurar no amplía los 30 días de retención.</p>
-              <button atrButton type="button" [disabled]="backupBusy()" (click)="exportNotebook()">Exportar copia JSON</button>
-              <label class="mk-setting-row">Elegir copia <input type="file" accept=".json,application/json" [disabled]="backupBusy()" (change)="previewNotebook($event)" /></label>
+              <button atrButton type="button" [disabled]="backupBusy()" data-qa-backup-export (click)="exportNotebook()">Exportar copia JSON</button>
+              <label class="mk-setting-row">Elegir copia <input data-qa-backup-input type="file" accept=".json,application/json" [disabled]="backupBusy()" (change)="previewNotebook($event)" /></label>
               @if(backupPreview(); as preview){
                 <p>{{preview.documents.length}} documentos vigentes; {{preview.expired}} vencidos se omitirán. Se rechazarán conflictos sin sobrescribir.</p>
-                <button atrButton type="button" [disabled]="backupBusy()" (click)="restoreNotebook()">Confirmar restauración</button>
+                <button atrButton type="button" [disabled]="backupBusy()" data-qa-backup-restore (click)="restoreNotebook()">Confirmar restauración</button>
                 <button atrButton appearance="outlined" type="button" (click)="discardPreview()">Cancelar</button>
               }
               @if(backupMessage()){<p role="status">{{backupMessage()}}</p>}
@@ -163,7 +163,7 @@ import { DatabaseService } from '../../../core/persistence/database.service';
             @if(ota.enabled()){
               <section class="mk-settings-group">
                 <h3>Actualizaciones web</h3>
-                <p class="mk-settings-note">Versión web: {{ota.state()?.version || 'Incluida en APK'}}. Solo se descarga el paquete firmado; tus notas permanecen locales.</p>
+                <p class="mk-settings-note">Versión web: {{ota.webVersion()}} · APK: {{ota.state()?.version || 'No disponible'}}. Solo se descarga el paquete firmado; tus notas permanecen locales.</p>
                 @if(ota.state()?.pending){<button atrButton type="button" data-ota-activate [disabled]="ota.busy()" (click)="ota.activate()">Reiniciar y actualizar</button>}
                 @else if(ota.offer();as offer){<p>{{offer.version}} · {{(offer.bytes/1048576).toFixed(1)}} MB</p><button atrButton type="button" data-ota-download [disabled]="ota.busy()" (click)="ota.download()">Descargar actualización</button>}
                 @else{<button atrButton type="button" data-ota-check [disabled]="ota.busy()" (click)="ota.check()">Buscar actualizaciones</button>}
