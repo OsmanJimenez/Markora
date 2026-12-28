@@ -14,7 +14,7 @@
     "test:e2e": "playwright test",
     "verify": "npm run typecheck && npm run test && npm run build",
     "build:android": "ng build --configuration=production,android",
-    "android:sync": "npm run build:android && cap sync android",
+    "android:sync": "npm run build:android && node scripts/materialize-ota-runtime.mjs && cap sync android && node scripts/patch-ota-runtime.mjs",
     "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug",
     "android:aab": "npm run android:sync && cd android && ./gradlew bundleRelease"
   },
@@ -31,6 +31,7 @@
     "@capacitor/app": "9.0.3",
     "@capacitor/clipboard": "9.0.3",
     "@capacitor/core": "9.2.1",
+    "@capgo/capacitor-updater": "9.1.9",
     "@codemirror/commands": "^6.8.1",
     "@codemirror/lang-markdown": "^6.3.2",
     "@codemirror/language": "^6.11.0",

@@ -16,3 +16,5 @@ Thumbs.db
 android-smoke-evidence/
 release-input/
 release-ready/
+
+.ota-runtime/
