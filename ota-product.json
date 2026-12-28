@@ -1,0 +1,14 @@
+{
+  "appId": "dev.osmanjimenez.markora",
+  "repo": "OsmanJimenez/Markora",
+  "productName": "Markora",
+  "manifestUrl": "https://osmanjimenez.github.io/Markora/updates/manifest.json",
+  "schema": 1,
+  "nativeBuild": 2,
+  "channel": "sideload",
+  "webDir": "dist/markora/browser",
+  "fixtureRoot": "mk-root",
+  "fixtureMarker": "markora-ota-fixture",
+  "goodVersion": "0.1.1",
+  "badVersion": "0.1.2"
+}

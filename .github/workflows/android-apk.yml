@@ -9,15 +9,35 @@ on:
 permissions:
   contents: read
 jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run verify
+      - run: npx playwright install --with-deps chromium
+      - name: Run real production browser QA
+        run: MARKORA_PRODUCTION_E2E=1 npm run test:e2e
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     outputs:
       native_runtime_status: ${{ steps.runtime.outputs.status }}
       native_runtime_api: ${{ steps.runtime.outputs.api }}
       native_runtime_reason: ${{ steps.runtime.outputs.reason }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -68,23 +88,15 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > badging.txt
           head -15 badging.txt
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" | tee permissions.txt
-          if grep -E 'android.permission.(INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|POST_NOTIFICATIONS)|com.google.android.gms.permission.AD_ID' permissions.txt; then
+          if grep -E 'android.permission.(INTERNET|ACCESS_NETWORK_STATE|READ_MEDIA_|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|POST_NOTIFICATIONS)|com.google.android.gms.permission.AD_ID' permissions.txt; then
             echo "Unexpected broad permission" >&2
             exit 1
           fi
           sha256sum "$APK" > markora-debug.sha256
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: markora-debug-apk
-          path: |
-            android/app/build/outputs/apk/debug/app-debug.apk
-            markora-debug.sha256
-          retention-days: 7
       - name: Boot bounded AOSP emulator and run native smoke
         id: runtime
         timeout-minutes: 20
-        run: bash scripts/android-emulator-smoke.sh
+        run: REQUIRE_ANDROID_RUNTIME=1 bash scripts/android-emulator-smoke.sh
       - name: Upload actual native smoke evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -94,51 +106,94 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  public-debug-prerelease:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'OsmanJimenez/Markora' && github.event.repository.private == false
-    needs: android
+  ota-fixture:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-      actions: read
-    concurrency:
-      group: markora-public-debug-prerelease
-      cancel-in-progress: false
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - uses: actions/download-artifact@v4
-        with:
-          name: markora-debug-apk
-          path: release-input
-      - name: Install official tools for independent APK inspection
+      - name: Install pinned official Android SDK command-line tools
         run: |
-          SDK="$RUNNER_TEMP/markora-release-sdk"
+          SDK="$RUNNER_TEMP/markora-android-sdk"
           ARCHIVE="$RUNNER_TEMP/android-cmdline-tools.zip"
           curl --fail --location --retry 3 "https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip" -o "$ARCHIVE"
           echo "5fdcc763663eefb86a5b8879697aa6088b041e70  $ARCHIVE" | sha1sum -c -
           mkdir -p "$SDK/cmdline-tools"
-          unzip -q "$ARCHIVE" -d "$RUNNER_TEMP/markora-release-tools"
-          mv "$RUNNER_TEMP/markora-release-tools/cmdline-tools" "$SDK/cmdline-tools/19.0"
+          unzip -q "$ARCHIVE" -d "$RUNNER_TEMP/markora-cmdline-tools"
+          mv "$RUNNER_TEMP/markora-cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/19.0"
           export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
+          export PATH="$SDK/cmdline-tools/19.0/bin:$SDK/platform-tools:$PATH"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          (set +o pipefail; yes | "$SDK/cmdline-tools/19.0/bin/sdkmanager" --sdk_root="$SDK" --licenses >/dev/null)
-          "$SDK/cmdline-tools/19.0/bin/sdkmanager" --sdk_root="$SDK" "build-tools;36.0.0"
-      - name: Verify marker, package, version, signature and APK checksum
+          echo "$SDK/cmdline-tools/19.0/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          (set +o pipefail; yes | sdkmanager --sdk_root="$SDK" --licenses >/dev/null)
+          sdkmanager --sdk_root="$SDK" "platforms;android-37.0" "build-tools;36.0.0" "platform-tools"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run build:android
+      - name: Materialize hash-verified toolkit and generate disposable test anchors
         env:
-          CI_ANDROID_RUNTIME_STATUS: ${{ needs.android.outputs.native_runtime_status }}
-          CI_ANDROID_RUNTIME_API: ${{ needs.android.outputs.native_runtime_api }}
-          CI_ANDROID_RUNTIME_REASON: ${{ needs.android.outputs.native_runtime_reason }}
-        run: bash scripts/verify-debug-release.sh
-      - name: Publish immutable temporary debug prerelease
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/publish-debug-release.sh
+          PHOTOLAYRA_OTA_FIXTURE: 'true'
+          FIXTURE_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node scripts/materialize-ota-runtime.mjs
+          GITHUB_SHA="$FIXTURE_SOURCE_SHA" node .ota-runtime/generated/scripts/prepare-ota-fixtures.mjs
+      - name: Verify native-only OTA policy
+        run: |
+          (cd .ota-runtime/generated && bash scripts/test-capgo-hardening.sh && bash scripts/test-capgo-local-policy.sh)
+      - run: npm run android:sync
+      - name: Build debug APK and instrumented smoke tests
+        working-directory: android
+        run: ./gradlew assembleDebug assembleDebugAndroidTest testDebugUnitTest --no-daemon
+      - name: Inspect instrumentation APK runner and test classes
+        run: |
+          TEST_APK=android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          TMP=$(mktemp -d)
+          trap 'rm -rf "$TMP"' EXIT
+          unzip -q "$TEST_APK" 'classes*.dex' -d "$TMP"
+          for dex in "$TMP"/classes*.dex; do
+            "$ANDROID_HOME/build-tools/36.0.0/dexdump" "$dex" >> "$TMP/classes.txt"
+          done
+          grep -F "Class descriptor" "$TMP/classes.txt" > "$TMP/descriptors.txt"
+          grep -F "Landroidx/test/runner/AndroidJUnitRunner;" "$TMP/descriptors.txt"
+          grep -F "Ldev/osmanjimenez/markora/WorkspaceSmokeTest;" "$TMP/descriptors.txt"
+          grep -F "Ldev/osmanjimenez/markora/ota/MarkoraOtaIntegrationTest;" "$TMP/descriptors.txt"
+      - name: Inspect APK
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" > badging.txt
+          head -15 badging.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" | tee permissions.txt
+          grep -F "android.permission.INTERNET" permissions.txt
+          grep -F "android.permission.ACCESS_NETWORK_STATE" permissions.txt
+          if grep -E 'android.permission.(READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|READ_MEDIA_|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|POST_NOTIFICATIONS|WAKE_LOCK|RECEIVE_BOOT_COMPLETED|FOREGROUND_SERVICE)|com.google.android.gms.permission.AD_ID' permissions.txt; then
+            echo "Unexpected broad permission" >&2
+            exit 1
+          fi
+          sha256sum "$APK" > markora-debug.sha256
+      - name: Boot bounded AOSP emulator and run native smoke
+        id: runtime
+        timeout-minutes: 25
+        run: REQUIRE_ANDROID_RUNTIME=1 bash scripts/android-emulator-smoke.sh
+      - name: Upload actual native smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: markora-ota-smoke-logs
+          path: android-smoke-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+

@@ -57,6 +57,9 @@ export class WorkspaceStore {
   private saveInFlight: Promise<void> | null = null;
   private savingPatchId: string | null = null;
   private discardSavingPatch = false;
+  private activeMutations = 0;
+  readonly restartLocked = signal(false);
+  private restartInvalidated = false;
 
   // --- Reactive state signals ---
   readonly documents = signal<MarkdownDocument[]>([]);
@@ -149,6 +152,34 @@ export class WorkspaceStore {
     this.setupBeforeUnloadGuard();
   }
 
+  private beginMutation(): void {
+    if (this.restartLocked()) throw new Error('Operación bloqueada durante el reinicio seguro.');
+    this.activeMutations++;
+  }
+  private endMutation(): void { this.activeMutations--; }
+  canRestart(): boolean {
+    return !this.loading() && !this.storageError() && !this.tabConflict() && this.saveStatus() === 'saved' &&
+      !this.pendingPatches.size && !this.saveInFlight && !this.savingPatchId && !this.activeMutations && !this.restartInvalidated;
+  }
+  async prepareOtaRestart(): Promise<boolean> {
+    if (this.restartLocked() || this.activeMutations || this.loading() || this.tabConflict()) return false;
+    this.restartInvalidated = false;
+    this.restartLocked.set(true);
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    try { await this.flushPendingSave(); } catch { this.restartLocked.set(false); return false; }
+    if (!this.canRestart()) { this.restartLocked.set(false); return false; }
+    return true;
+  }
+  releaseRestartLock(): void { this.restartLocked.set(false); this.restartInvalidated = false; }
+  async refreshAfterBackupRestore(): Promise<void> {
+    if (!this.restartLocked() || !this.canRestart()) throw new Error('Estado de restauración inválido.');
+    const docs = await this.repository.listActive();
+    this.documents.set(docs);
+    if (!docs.some(d => d.id === this.activeDocumentId())) this.selectDocumentImmediate(docs[0]?.id ?? null);
+    this.broadcast({type:'created'});
+  }
+
   async initialize(): Promise<void> {
     this.loading.set(true);
     this.storageError.set(null);
@@ -183,7 +214,10 @@ export class WorkspaceStore {
   }
 
   async createFromTemplate(templateId: string = 'empty'): Promise<MarkdownDocument> {
+    this.beginMutation();
+    try {
     await this.flushPendingSave();
+    if (this.pendingPatches.size || this.storageError()) throw new Error('Guarda los cambios pendientes primero.');
     const template: DocumentTemplate =
       DOCUMENT_TEMPLATES.find((t) => t.id === templateId) ?? DOCUMENT_TEMPLATES[0];
 
@@ -198,11 +232,14 @@ export class WorkspaceStore {
     this.saveStatus.set('saved');
     this.broadcast({ type: 'created', documentId: created.id, updatedAt: created.updatedAt });
     return created;
+    } finally { this.endMutation(); }
   }
 
   async createImportedDocument(title: string, content: string): Promise<MarkdownDocument> {
+    this.beginMutation();
+    try {
     await this.flushPendingSave();
-
+    if (this.pendingPatches.size || this.storageError()) throw new Error('Guarda los cambios pendientes primero.');
     const created = await this.repository.create({
       title,
       content,
@@ -215,19 +252,25 @@ export class WorkspaceStore {
     this.saveStatus.set('saved');
     this.broadcast({ type: 'created', documentId: created.id, updatedAt: created.updatedAt });
     return created;
+    } finally { this.endMutation(); }
   }
 
   async selectDocument(id: string): Promise<void> {
+    this.beginMutation();
+    try {
     if (this.activeDocumentId() === id) {
       return;
     }
     await this.flushPendingSave();
+    if (this.pendingPatches.size || this.storageError()) throw new Error('Guarda los cambios pendientes primero.');
     this.selectDocumentImmediate(id);
     this.compareMode.set(false);
     this.tabConflict.set(null);
+    } finally { this.endMutation(); }
   }
 
   updateActiveContent(content: string): void {
+    if (this.restartLocked()) this.restartInvalidated = true; // Never silently discard a late editor/IME write.
     const doc = this.activeDocument();
     if (!doc || doc.content === content) {
       return;
@@ -253,6 +296,8 @@ export class WorkspaceStore {
   }
 
   async renameDocument(id: string, nextTitle: string): Promise<void> {
+    this.beginMutation();
+    try {
     const trimmed = nextTitle.trim() || 'Sin título';
     const existing = this.documents().find((d) => d.id === id);
     if (!existing || existing.title === trimmed) {
@@ -264,9 +309,12 @@ export class WorkspaceStore {
     );
     this.scheduleAutosave(id, { title: trimmed });
     await this.flushPendingSave();
+    } finally { this.endMutation(); }
   }
 
   async deleteDocument(id: string): Promise<void> {
+    this.beginMutation();
+    try {
     this.cancelAutosave(id);
     // A write already in progress cannot be cancelled at the IndexedDB level.
     // Wait for it before deleting, otherwise a late put could recreate the row.
@@ -282,9 +330,12 @@ export class WorkspaceStore {
     }
 
     this.broadcast({ type: 'deleted', documentId: id });
+    } finally { this.endMutation(); }
   }
 
   async restoreOriginalContent(): Promise<void> {
+    this.beginMutation();
+    try {
     const doc = this.activeDocument();
     if (!doc || doc.originalContent === undefined) {
       return;
@@ -297,6 +348,7 @@ export class WorkspaceStore {
     );
     this.scheduleAutosave(doc.id, { content: original });
     await this.flushPendingSave();
+    } finally { this.endMutation(); }
   }
 
   async flushPendingSave(): Promise<void> {
@@ -374,8 +426,10 @@ export class WorkspaceStore {
   }
 
   async reloadFromStorage(): Promise<void> {
-    this.cancelAutosave();
+    this.beginMutation();
+    try {
     await this.flushPendingSave();
+    if (this.pendingPatches.size || this.saveInFlight || this.saveStatus() !== 'saved' || this.storageError()) throw new Error('Hay cambios sin guardar.');
     await this.retention.purgeExpired();
     const docs = await this.repository.listActive();
     this.documents.set(docs);
@@ -385,14 +439,18 @@ export class WorkspaceStore {
     }
     this.tabConflict.set(null);
     this.saveStatus.set('saved');
+    } finally { this.endMutation(); }
   }
 
   async runManualRetentionPurge(): Promise<number> {
+    this.beginMutation();
+    try {
     const purgedIds = await this.retention.purgeExpired();
     if (purgedIds.length > 0) {
       this.handlePurgedDocuments(purgedIds);
     }
     return purgedIds.length;
+    } finally { this.endMutation(); }
   }
 
   setViewMode(mode: ViewMode): void {
@@ -424,6 +482,7 @@ export class WorkspaceStore {
   }
 
   updateSettings(partial: Partial<WorkspaceSettings>): void {
+    if (this.restartLocked()) return;
     const next = { ...this.settings(), ...partial };
     this.settings.set(next);
     try {
@@ -482,6 +541,7 @@ export class WorkspaceStore {
   }
 
   private handlePurgedDocuments(purgedIds: string[]): void {
+    if (this.restartLocked()) this.restartInvalidated = true;
     const purgedSet = new Set(purgedIds);
     for (const id of purgedIds) this.cancelAutosave(id);
     const remaining = this.documents().filter((d) => !purgedSet.has(d.id));
@@ -515,6 +575,7 @@ export class WorkspaceStore {
         if (!msg || msg.senderId === this.tabId) {
           return;
         }
+        if (this.restartLocked()) this.restartInvalidated = true;
         const activeId = this.activeDocumentId();
         if (msg.type === 'updated' && msg.documentId && msg.documentId === activeId) {
           this.tabConflict.set({
@@ -545,6 +606,7 @@ export class WorkspaceStore {
   }
 
   private async refreshDocumentListQuietly(): Promise<void> {
+    if (this.restartLocked()) return;
     if (this.pendingPatches.size || this.saveInFlight) return;
     const before = this.documents();
     const docs = await this.repository.listActive();

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 const SYNTHETIC_DOC = `# Especificación Técnica — Módulo Alpha
 
@@ -71,7 +72,7 @@ test.describe('Markora Local Markdown Workspace E2E (Phase 1 + Phase 2)', () => 
     // 3. Visual Table Editor via contextual block bar
     await page.locator('.mk-markdown-body table').click();
     await page.getByRole('button', { name: 'Editar tabla' }).click();
-    await expect(page.getByRole('heading', { name: /Editor visual de tabla Markdown/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Editar tabla Markdown$/i })).toBeVisible();
     await page.getByLabel('Fila 1, columna 2').fill('Completado');
     await page.getByRole('button', { name: 'Aplicar tabla al Markdown' }).click();
     await expect(page.locator('.mk-markdown-body table')).toContainText('Completado');
@@ -154,4 +155,45 @@ test.describe('Markora Local Markdown Workspace E2E (Phase 1 + Phase 2)', () => 
     await page.locator('.mk-mobile-tab', { hasText: 'Lectura' }).click();
     await expect(page.locator('.mk-markdown-body')).toBeVisible();
   });
+});
+
+test('local notebook backup preserves exact metadata and does not expose OTA in web', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('input[type="file"][accept*="markdown"]').setInputFiles({
+    name: 'qa-backup.md', mimeType: 'text/markdown', buffer: Buffer.from('# Copia QA\nOriginal local'),
+  });
+  await expect(page.locator('.mk-markdown-body h1')).toHaveText('Copia QA');
+  await page.getByRole('button', { name: 'Preferencias', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Copias de la libreta' })).toBeVisible();
+  await expect(page.locator('[data-ota-check]')).toHaveCount(0);
+  const pending = page.waitForEvent('download');
+  await page.locator('[data-qa-backup-export]').click();
+  const download = await pending;
+  const filepath = await download.path();
+  if (!filepath) throw Error('Missing actual notebook download');
+  const backup = JSON.parse(await readFile(filepath, 'utf-8'));
+  expect(backup.format).toBe('markora-notebook');
+  expect(backup.documents).toHaveLength(1);
+  const row = backup.documents[0];
+  expect(row.originalContent).toBe('# Copia QA\nOriginal local');
+  expect(row.expiresAt - row.createdAt).toBe(30 * 86400000);
+  await page.locator('[data-qa-backup-input]').setInputFiles({
+    name: 'same.markora.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)),
+  });
+  await expect(page.locator('[data-qa-backup-restore]')).toBeVisible();
+  await page.locator('[data-qa-backup-restore]').click();
+  await expect(page.getByRole('status').filter({ hasText: 'Restaurados: 0; idénticos: 1; vencidos: 0' })).toBeVisible();
+  const after = await page.evaluate(async () => new Promise<unknown[]>((resolve,reject) => {
+    const req=indexedDB.open('markora-local-db');
+    req.onerror=()=>reject(req.error);
+    req.onsuccess=()=>{
+      const db=req.result;
+      const tx=db.transaction('documents','readonly');
+      const rows=tx.objectStore('documents').getAll();
+      rows.onsuccess=()=>resolve(rows.result);
+      rows.onerror=()=>reject(rows.error);
+      tx.oncomplete=()=>db.close();
+    };
+  }));
+  expect(after).toEqual(backup.documents);
 });

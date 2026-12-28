@@ -1,4 +1,4 @@
-<div class="mk-app-shell" [class.mk-app-shell--focus]="focusMode()">
+<div class="mk-app-shell" [class.mk-app-shell--focus]="focusMode()" [attr.inert]="store.restartLocked() ? '' : null">
   <!-- Hidden multi-file input -->
   <input
     #fileInput
