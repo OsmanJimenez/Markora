@@ -10,6 +10,7 @@ unavailable() {
     echo "status=unavailable" >> "$GITHUB_OUTPUT"
     echo "reason=$1" >> "$GITHUB_OUTPUT"
   fi
+  if [[ "${REQUIRE_ANDROID_RUNTIME:-0}" == 1 ]]; then exit 1; fi
   exit 0
 }
 [[ -c /dev/kvm ]] || unavailable no-kvm
@@ -96,7 +97,7 @@ test -s "$test_apk"
 timeout 120 adb -s "$serial" install -r "$apk" | tee -a "$log"
 timeout 120 adb -s "$serial" install -r "$test_apk" | tee -a "$log"
 instrument=android-smoke-evidence/instrumentation.txt
-timeout 300 adb -s "$serial" shell am instrument -w -r dev.osmanjimenez.markora.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$instrument" | tee -a "$log"
+timeout 420 adb -s "$serial" shell am instrument -w -r -e class dev.osmanjimenez.markora.WorkspaceSmokeTest dev.osmanjimenez.markora.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$instrument" | tee -a "$log"
 grep -Eq '^OK \(1 test\)' "$instrument"
 grep -q '^INSTRUMENTATION_CODE: -1$' "$instrument"
 if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$instrument"; then exit 1; fi
@@ -106,6 +107,15 @@ for state in editor preview reloaded; do
   is_png "android-smoke-evidence/native-$state.png"
 done
 echo "Markora WorkspaceSmokeTest passed on AOSP API $api." | tee -a "$log"
+if [[ "${PHOTOLAYRA_OTA_FIXTURE:-false}" == true ]]; then
+  adb_cmd shell pm clear dev.osmanjimenez.markora | grep -Fx Success
+  ota=android-smoke-evidence/ota-instrumentation.txt
+  timeout 600 adb -s "$serial" shell am instrument -w -r -e class dev.osmanjimenez.markora.ota.MarkoraOtaIntegrationTest dev.osmanjimenez.markora.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$ota" | tee -a "$log"
+  grep -Eq '^OK \(1 test\)' "$ota"
+  grep -q '^INSTRUMENTATION_CODE: -1$' "$ota"
+  if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$ota"; then exit 1; fi
+  echo "Markora OTA fixture passed on AOSP API $api." | tee -a "$log"
+fi
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "status=passed" >> "$GITHUB_OUTPUT"
   echo "api=$api" >> "$GITHUB_OUTPUT"
