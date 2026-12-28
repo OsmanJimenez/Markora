@@ -1,0 +1,9 @@
+# Markora: adaptador de LiveUpdate y copias
+Checkpoint app-only. No añade native updater, permisos de red ni firma. Android APK sigue utilizando origin https://localhost, schema Dexie 1 markora-local-db. La interfaz de actualizaciones se muestra únicamente si existe plugin nativo PhotoLayraOta y status enabled. Actualización exclusivamente manual, el paquete nunca contiene notas. Los anclajes y puerta de publicación pertenecen al toolkit compartido. No anunciar OTA hasta la prueba integrada.
+ 
+## Pruebas de integración AOSP obligatorias
+- Crear documento vía editor real, editar y guardar; importar Markdown con originalContent. Capturar fila IndexedDB antes de la actualización (id, title, content, originalContent, createdAt, updatedAt, expiresAt) y comprobar exactamente después. No imprimir contenido privado.
+- Certificado/fixture de manifiesto firmado, descarga loopback de paquete compatible; comprobar que no se reinicia antes del botón explícito. Guardar, cerrar IME, bloquear edición durante activación. Probar que un guardado pendiente/error/conflicto impide reinicio. Rollback por bundle sin ready: se conserva fila y vencimiento.
+- Exportar copia JSON mediante selector ACTION_CREATE_DOCUMENT application/json y verificar bytes; cancelar no modifica DB. Importar copia de prueba por selector, mostrar recuentos y autorizar explícitamente. Comparar metadatos y contenido; vencidos omitidos, conflictos y duplicados rechazados sin modificar DB. Los 30 días son inmutables.
+- Sin permiso INTERNET/Capgo en APK default/Play; OTA fixture separado no publicable. Probar firma incorrecta, checksum incorrecto, revisión repetida, incompatibilidad native/schema, cuota/error/rollback. No usar datos reales.
+- Gate: typecheck, unit tests, browser CI, build debug + AOSP (incluida copia real por SAF), firma y digest, sin publicación. 

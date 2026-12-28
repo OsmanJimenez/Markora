@@ -4,6 +4,7 @@ export const isAndroidApp = (): boolean => Capacitor.isNativePlatform() && Capac
 
 interface NativeDocumentPlugin {
   saveMarkdown(options: { fileName: string; content: string }): Promise<{ saved: boolean }>;
+  saveBackup(options: { content: string }): Promise<{ saved: boolean }>;
   printDocument(options: { title: string }): Promise<void>;
 }
 

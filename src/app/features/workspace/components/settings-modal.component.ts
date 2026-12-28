@@ -3,6 +3,9 @@ import { AtralumeButton } from '@osmanjimenez/atralume/button';
 import { AtralumeIcon } from '@osmanjimenez/atralume/icon';
 import { AtralumeIconButton } from '@osmanjimenez/atralume/icon-button';
 import { ThemeMode, WorkspaceSettings } from '../../../core/models/markdown-document.model';
+import { NotebookBackupService } from '../../../core/persistence/notebook-backup.service';
+import { BACKUP_LIMIT,parseNotebookBackup } from '../../../core/persistence/notebook-backup';
+import { MarkoraOtaService } from '../../../core/state/ota.service';
 import { DatabaseService } from '../../../core/persistence/database.service';
 
 @Component({
@@ -146,6 +149,28 @@ import { DatabaseService } from '../../../core/persistence/database.service';
             </section>
 
             <section class="mk-settings-group">
+              <h3>Copias de la libreta</h3>
+              <p class="mk-settings-note">Conserva documentos originales, identificadores y fechas. Restaurar no amplía los 30 días de retención.</p>
+              <button atrButton type="button" [disabled]="backupBusy()" (click)="exportNotebook()">Exportar copia JSON</button>
+              <label class="mk-setting-row">Elegir copia <input type="file" accept=".json,application/json" [disabled]="backupBusy()" (change)="previewNotebook($event)" /></label>
+              @if(backupPreview(); as preview){
+                <p>{{preview.documents.length}} documentos vigentes; {{preview.expired}} vencidos se omitirán. Se rechazarán conflictos sin sobrescribir.</p>
+                <button atrButton type="button" [disabled]="backupBusy()" (click)="restoreNotebook()">Confirmar restauración</button>
+                <button atrButton appearance="outlined" type="button" (click)="discardPreview()">Cancelar</button>
+              }
+              @if(backupMessage()){<p role="status">{{backupMessage()}}</p>}
+            </section>
+            @if(ota.enabled()){
+              <section class="mk-settings-group">
+                <h3>Actualizaciones web</h3>
+                <p class="mk-settings-note">Versión web: {{ota.state()?.version || 'Incluida en APK'}}. Solo se descarga el paquete firmado; tus notas permanecen locales.</p>
+                @if(ota.state()?.pending){<button atrButton type="button" data-ota-activate [disabled]="ota.busy()" (click)="ota.activate()">Reiniciar y actualizar</button>}
+                @else if(ota.offer();as offer){<p>{{offer.version}} · {{(offer.bytes/1048576).toFixed(1)}} MB</p><button atrButton type="button" data-ota-download [disabled]="ota.busy()" (click)="ota.download()">Descargar actualización</button>}
+                @else{<button atrButton type="button" data-ota-check [disabled]="ota.busy()" (click)="ota.check()">Buscar actualizaciones</button>}
+                <p role="status">{{ota.message()}}</p>
+              </section>
+            }
+            <section class="mk-settings-group">
               <h3>Privacidad y retención local</h3>
               <p class="mk-settings-note">
                 Todos los documentos residen exclusivamente en <strong>IndexedDB</strong> de este navegador.
@@ -275,6 +300,17 @@ import { DatabaseService } from '../../../core/persistence/database.service';
 })
 export class SettingsModalComponent {
   private readonly dbService = inject(DatabaseService);
+  private readonly notebook=inject(NotebookBackupService);
+  readonly ota=inject(MarkoraOtaService);
+  readonly backupBusy=signal(false);
+  readonly backupMessage=signal('');
+  readonly backupPreview=signal<ReturnType<typeof parseNotebookBackup>|null>(null);
+  private backupRaw:string|null=null;
+  discardPreview(){this.backupRaw=null;this.backupPreview.set(null);}
+  async exportNotebook(){this.backupBusy.set(true);try{this.backupMessage.set(await this.notebook.exportNotebook()?'Copia guardada.':'Exportación cancelada.');}catch(e){this.backupMessage.set(e instanceof Error?e.message:'No se pudo guardar.');}finally{this.backupBusy.set(false);}}
+  async previewNotebook(event:Event){const input=event.target as HTMLInputElement;const file=input.files?.[0];input.value='';this.discardPreview();if(!file)return;
+   this.backupBusy.set(true);try{if(file.size>BACKUP_LIMIT)throw Error('Copia demasiado grande.');const raw=await file.text();this.backupPreview.set(parseNotebookBackup(raw));this.backupRaw=raw;this.backupMessage.set('Verifica la copia antes de continuar.');}catch(e){this.backupMessage.set(e instanceof Error?e.message:'Copia no válida.');}finally{this.backupBusy.set(false);}}
+  async restoreNotebook(){if(!this.backupRaw)return;this.backupBusy.set(true);try{const r=await this.notebook.restore(this.backupRaw);this.backupMessage.set('Restaurados: '+r.imported+'; idénticos: '+r.identical+'; vencidos: '+r.expired);this.discardPreview();}catch(e){this.backupMessage.set(e instanceof Error?e.message:'No se pudo restaurar.');}finally{this.backupBusy.set(false);}}
 
   readonly open = input<boolean>(false);
   readonly settings = input.required<WorkspaceSettings>();

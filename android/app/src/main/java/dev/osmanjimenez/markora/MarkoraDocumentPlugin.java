@@ -65,6 +65,39 @@ public class MarkoraDocumentPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void saveBackup(PluginCall call) {
+        String content = call.getString("content");
+        if (content == null || content.length() > 16 * 1024 * 1024 ||
+                content.getBytes(StandardCharsets.UTF_8).length > 16 * 1024 * 1024) {
+            call.reject("Copia inválida o demasiado grande"); return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, "markora-notebook.markora.json");
+        startActivityForResult(call, intent, "onSaveBackup");
+    }
+
+    @ActivityCallback
+    private void onSaveBackup(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Intent data = result.getData();
+        Uri uri = data == null ? null : data.getData();
+        if (result.getResultCode() != Activity.RESULT_OK || uri == null) {
+            JSObject status = new JSObject(); status.put("saved", false); call.resolve(status); return;
+        }
+        bridge.execute(() -> {
+            try (OutputStream stream = getContext().getContentResolver().openOutputStream(uri, "wt")) {
+                if (stream == null) throw new java.io.IOException("Archivo no disponible");
+                byte[] bytes = call.getString("content", "").getBytes(StandardCharsets.UTF_8);
+                if (bytes.length > 16 * 1024 * 1024) throw new java.io.IOException("Copia demasiado grande");
+                stream.write(bytes); stream.flush();
+                JSObject status = new JSObject(); status.put("saved", true); call.resolve(status);
+            } catch (Exception e) { call.reject("No se pudo guardar la copia"); }
+        });
+    }
+
+    @PluginMethod
     public void printDocument(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             try {
