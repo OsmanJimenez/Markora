@@ -1,0 +1,17 @@
+# Markora
+
+> Espacio de trabajo Markdown local-first que combina edición con CodeMirror 6, vista previa sincronizada, navegación estructural, tablas GFM, diagnósticos locales y diagramas Mermaid.
+
+Los documentos se guardan en IndexedDB mediante Dexie.js y tienen una retención local de 30 días desde su creación. Las imágenes PNG, JPEG y WebP estáticas pegadas se incorporan como datos dentro del Markdown; el producto bloquea imágenes remotas y HTML activo. La edición, los diagnósticos y la exportación se procesan localmente sin cuentas ni backend de documentos.
+
+## Aplicación y documentación
+
+- [Abrir Markora](https://osmanjimenez.github.io/Markora/): Editor de Markdown y vista previa instalable como PWA.
+- [README](https://raw.githubusercontent.com/OsmanJimenez/Markora/main/README.md): Funciones del editor, tablas, navegación, imágenes locales y límites de importación.
+- [Arquitectura](https://raw.githubusercontent.com/OsmanJimenez/Markora/main/docs/architecture.md): Capas del editor, almacenamiento y servicios.
+- [Seguridad y privacidad](https://raw.githubusercontent.com/OsmanJimenez/Markora/main/docs/security-and-privacy.md): Modelo de amenazas, sanitización y conservación documental.
+- [Pruebas Android](https://raw.githubusercontent.com/OsmanJimenez/Markora/main/docs/ANDROID-TESTING.md): Requisitos y validación de la variante Android.
+
+## Optional
+
+- [Repositorio](https://github.com/OsmanJimenez/Markora): Código, documentación y lanzamientos efectivamente publicados.
